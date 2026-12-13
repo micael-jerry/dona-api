@@ -142,7 +142,12 @@ pnpm test
 # Test coverage report
 pnpm run test:cov
 
-# End-to-end integration tests (resets & seeds test database, runs sequentially)
+# End-to-end integration tests (runs sequentially)
+# Point this at a separate disposable database; the test command destroys all of its contents.
+DATABASE_URL="postgresql://user:password@localhost:5432/dona_test" pnpm run test:e2e
+
+# To configure the database in your shell instead:
+# export DATABASE_URL="postgresql://user:password@localhost:5432/dona_test"
 pnpm run test:e2e
 
 # ESLint static analysis & Prettier formatting check

@@ -2,25 +2,23 @@ import {
 	Body,
 	Controller,
 	Delete,
-	FileTypeValidator,
 	Get,
 	HttpCode,
 	HttpStatus,
-	MaxFileSizeValidator,
-	ParseFilePipe,
 	Patch,
 	Post,
 	UploadedFile,
 	UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import 'multer';
 import { ApiCommonHttpErrorDecorator } from '../../common/decorators/api-common-http-error.decorator';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { UserPayload } from '../auth/payload/user.payload';
 import { AuthType } from '../auth/types/auth.type';
+import { ImageFileValidationPipe } from '../bucketS3/pipes/image-file-validation.pipe';
 import { UserResponse } from '../user/dto/user-response.dto';
 import { UserMapper } from '../user/user.mapper';
 import { AccountService } from './account.service';
@@ -28,6 +26,7 @@ import { ChangePasswordRequest, DeleteAccountRequest, UpdateProfileRequest } fro
 import { DeleteAccountResponse, RequestEmailVerificationResponse } from './dto/response';
 
 @ApiTags('Account')
+@ApiBearerAuth()
 @Controller('account')
 @Auth(AuthType.AUTHENTICATED)
 export class AccountController {
@@ -47,8 +46,7 @@ export class AccountController {
 
 	@ApiOperation({
 		summary: 'Update profile information',
-		description:
-			'Allows an authenticated user to update their simple profile details such as name, pseudo, email, and avatar.',
+		description: 'Allows an authenticated user to update their profile details such as name, pseudo, and email.',
 	})
 	@ApiBody({ type: UpdateProfileRequest })
 	@ApiResponse({ status: HttpStatus.OK, type: UserResponse, description: 'Profile updated successfully' })
@@ -63,8 +61,9 @@ export class AccountController {
 	}
 
 	@ApiOperation({
-		summary: 'Update user avatar',
-		description: 'Uploads a new avatar image to Supabase S3 storage and updates the user profile.',
+		summary: 'Upload or replace user avatar',
+		description:
+			'Validates and uploads a new avatar image to the S3 bucket, removes any previous S3 avatar, and stores only the URL.',
 	})
 	@ApiConsumes('multipart/form-data')
 	@ApiBody({
@@ -86,17 +85,21 @@ export class AccountController {
 	@Patch('avatar')
 	async updateAvatar(
 		@CurrentUser() { id }: UserPayload,
-		@UploadedFile(
-			new ParseFilePipe({
-				validators: [
-					new MaxFileSizeValidator({ maxSize: 5 * 1024 * 1024 }),
-					new FileTypeValidator({ fileType: /(jpg|jpeg|png|webp|gif)$/ }),
-				],
-			}),
-		)
-		file: Express.Multer.File,
+		@UploadedFile(new ImageFileValidationPipe()) file: Express.Multer.File,
 	): Promise<UserResponse> {
 		const user = await this.accountService.updateAvatar(id, file);
+		return UserMapper.toDto(user);
+	}
+
+	@ApiOperation({
+		summary: 'Remove custom user avatar',
+		description: 'Deletes the current S3-stored avatar image and resets the profile avatar to a default placeholder.',
+	})
+	@ApiResponse({ status: HttpStatus.OK, type: UserResponse, description: 'Avatar reset to default' })
+	@ApiCommonHttpErrorDecorator()
+	@Delete('avatar')
+	async deleteAvatar(@CurrentUser() { id }: UserPayload): Promise<UserResponse> {
+		const user = await this.accountService.deleteAvatar(id);
 		return UserMapper.toDto(user);
 	}
 
@@ -119,7 +122,7 @@ export class AccountController {
 
 	@ApiOperation({
 		summary: 'Change user password',
-		description: 'Allows an authenticated user to change their password by validating their current password.',
+		description: 'Allows an authenticated user to change their password and revokes active refresh sessions.',
 	})
 	@ApiBody({ type: ChangePasswordRequest })
 	@ApiResponse({ status: HttpStatus.OK, type: UserResponse, description: 'Password changed successfully' })
@@ -135,7 +138,7 @@ export class AccountController {
 
 	@ApiOperation({
 		summary: 'Delete user account',
-		description: 'Permanently deletes the currently authenticated user account.',
+		description: 'Permanently deletes the user account and S3 avatar while preserving reported road events anonymized.',
 	})
 	@ApiBody({ type: DeleteAccountRequest, required: false })
 	@ApiResponse({ status: HttpStatus.OK, type: DeleteAccountResponse, description: 'Account successfully deleted' })

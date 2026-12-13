@@ -1,0 +1,70 @@
+@startuml auth-session-flow
+!theme plain
+autonumber
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Inter, Helvetica, Arial, sans-serif"
+skinparam defaultFontSize 12
+skinparam roundCorner 6
+skinparam shadowing false
+skinparam SequenceMessageAlign center
+skinparam ParticipantBorderColor #475569
+skinparam ParticipantBackgroundColor #F8FAFC
+skinparam ArrowColor #334155
+
+title Dona API — Authentication, Refresh Rotation, Purpose Isolation & OAuth Flow
+
+actor "Client (Web / Mobile)" as Client
+participant "AppAuthGuard\n(Global APP_GUARD)" as Guard
+participant "AuthController /\nAuthGoogleController" as Ctrl
+participant "AuthService" as Svc
+participant "AuthUtil" as Util
+database "PostgreSQL\n(User, RefreshToken, UsedToken)" as DB
+
+== 1. Local Login & Session Creation ==
+Client -> Ctrl : POST /auth/login { email, password }
+Ctrl -> Svc : validateUser() & login(userPayload)
+Svc -> Util : genAuthToken() [purpose="access", jti=UUID]
+Svc -> Util : generateOpaqueRefreshToken() [rawToken + SHA-256 hash]
+Svc -> DB : INSERT RefreshToken (userId, tokenHash, expiresAt)
+Ctrl --> Client : 201 { token, refreshToken, user }
+
+== 2. Authenticated Request & Token Purpose Enforcement ==
+Client -> Guard : GET /auth/whoami (Authorization: Bearer <token>)
+Guard -> Util : verifyAccessToken(token)
+Util -> Util : Verify signature & assert purpose == "access"
+Util -> DB : SELECT UsedToken WHERE jti = token.jti
+DB --> Util : Not revoked
+Guard -> Ctrl : Hydrate req.user & allow route
+Ctrl --> Client : 200 UserResponse
+
+== 3. Refresh Token Rotation & Reuse Detection ==
+Client -> Ctrl : POST /auth/refresh { refreshToken }
+Ctrl -> Svc : refreshSession(rawRefreshToken)
+Svc -> DB : SELECT RefreshToken WHERE tokenHash = sha256(refreshToken)
+alt Token already revoked (Replay / Theft Detected!)
+  Svc -> DB : UPDATE RefreshToken SET revokedAt = now() WHERE userId = ...
+  Svc --> Client : 401 Unauthorized (All user sessions revoked)
+else Valid active refresh token
+  Svc -> DB : TRANSACTION: Revoke old token + Insert new tokenHash
+  Svc -> Util : genAuthToken()
+  Ctrl --> Client : 200 { token: newAccess, refreshToken: newRefresh, user }
+end
+
+== 4. Google OAuth 2.0 Single-Use Code Exchange ==
+Client -> Ctrl : GET /auth/google/redirect (Google Callback)
+Ctrl -> Svc : generateOAuthExchangeCode() [purpose="oauth-exchange", TTL=60s]
+Ctrl --> Client : 302 Redirect -> UI_URL/api/auth/google/callback?code=<60s_code>
+Client -> Ctrl : POST /auth/google/exchange { code }
+Ctrl -> Svc : exchangeOAuthCode(code)
+Svc -> Util : verifyAndConsumeSpecialToken(code, OAUTH_EXCHANGE)
+Util -> DB : INSERT UsedToken (jti)
+Svc --> Client : 200 { token, refreshToken, user }
+
+== 5. Explicit Logout (Immediate Access & Refresh Revocation) ==
+Client -> Ctrl : POST /auth/logout (Bearer <token>, { refreshToken })
+Ctrl -> Svc : logout(currentUser, refreshToken)
+Svc -> DB : INSERT UsedToken (jti = currentUser.jti)
+Svc -> DB : UPDATE RefreshToken SET revokedAt = now()
+Ctrl --> Client : 200 { message: "Logged out successfully" }
+
+@enduml

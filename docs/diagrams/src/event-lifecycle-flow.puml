@@ -1,0 +1,70 @@
+@startuml event-lifecycle-flow
+!theme plain
+autonumber
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Inter, Helvetica, Arial, sans-serif"
+skinparam defaultFontSize 12
+skinparam roundCorner 6
+skinparam shadowing false
+skinparam ParticipantBorderColor #475569
+skinparam ParticipantBackgroundColor #F8FAFC
+skinparam ArrowColor #334155
+
+title Dona API — Road Event Lifecycle, S3 Photo Storage & Spatial Query Flow
+
+actor "Reporter / Commuter" as User
+participant "EventController &\nImageFileValidationPipe" as Ctrl
+participant "EventService" as Svc
+participant "BucketS3Service" as S3Svc
+collections "S3 Bucket\n(events/)" as S3
+database "PostgreSQL\n(Event, Confirm, Resolve)" as DB
+
+== 1. Event Creation with Multipart S3 Image Upload ==
+User -> Ctrl : POST /events (multipart/form-data: fields + image)
+Ctrl -> Ctrl : Validate DTO + Binary Magic-Bytes (PNG/JPEG/WEBP/GIF <= 5MB)
+Ctrl -> Svc : create(userId, dto, imageFile)
+Svc -> DB : Verify EventCategory & compute category TTL (expiresAt)
+opt Image file attached
+  Svc -> S3Svc : uploadImage(imageFile, "events")
+  S3Svc -> S3 : PutObjectCommand (UUID + canonical extension)
+  S3 --> S3Svc : Public S3 Object URL
+end
+Svc -> DB : TRANSACTION: INSERT Event (imageUrl, expiresAt) + INSERT UserConfirmEvent
+alt Database transaction fails
+  Svc -> S3Svc : deleteFileIfManaged(uploadedImageUrl) [Compensating Rollback]
+  Svc --> User : Error response (0 orphan files in S3)
+else Success
+  Svc --> User : 201 DonaEventResponseDto (confirmationsCount=1, hasUserConfirmed=true)
+end
+
+== 2. Spatial Map Query (Guest or Authenticated) ==
+User -> Ctrl : GET /events?lat=-18.87&lng=47.50&radiusKm=5 (Optional Bearer JWT)
+Ctrl -> Svc : findAllPersonalized(userId | null, query)
+Svc -> DB : SELECT active non-expired events inside SQL Bounding Box
+DB --> Svc : Candidate EventWithDetails[]
+Svc -> Svc : Refine exact Haversine distance <= 5km & map personalized flags
+Svc --> User : 200 DonaEventResponseDto[]
+
+== 3. Community Veracity Voting (Confirm vs Resolve) ==
+alt Commuter confirms "Still There"
+  User -> Ctrl : POST /events/:id/confirm
+  Ctrl -> Svc : confirmEvent(userId, eventId)
+  Svc -> DB : INSERT UserConfirmEvent + Extend expiresAt (+50% category TTL)
+  Svc --> User : 200 Updated DonaEventResponseDto (Boosted veracityScore)
+else Commuter reports "No Longer There / Resolved"
+  User -> Ctrl : POST /events/:id/resolve
+  Ctrl -> Svc : resolveEvent(userId, eventId)
+  Svc -> DB : INSERT UserResolveEvent
+  Svc -> DB : Transition status -> RESOLVING (or EXPIRED when threshold reached)
+  Svc --> User : 200 Updated DonaEventResponseDto (Penalized veracityScore)
+end
+
+== 4. Event Deletion & Managed S3 Cleanup ==
+User -> Ctrl : DELETE /events/:id
+Ctrl -> Svc : remove(userId, id, userRole)
+Svc -> DB : Verify author/ADMIN ownership & DELETE Event
+Svc -> S3Svc : deleteFileIfManaged(event.imageUrl)
+S3Svc -> S3 : DeleteObjectCommand
+Svc --> User : 200 { message: "Event deleted successfully." }
+
+@enduml

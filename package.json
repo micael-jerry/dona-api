@@ -22,8 +22,9 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "seed": "prisma db seed",
-    "reset:db:test": "prisma migrate reset --force && prisma db seed",
-    "test:e2e": "prisma generate && pnpm run reset:db:test && NODE_OPTIONS='--experimental-vm-modules' jest --config ./test/jest-e2e.json",
+    "seed:dev": "tsx prisma/seed-dev.ts",
+    "reset:db:test": "prisma migrate reset --force && pnpm run seed:dev",
+    "test:e2e": "prisma generate && pnpm run reset:db:test && NODE_OPTIONS='--experimental-vm-modules' jest --config ./test/jest-e2e.json --runInBand",
     "prepare": "husky"
   },
   "dependencies": {

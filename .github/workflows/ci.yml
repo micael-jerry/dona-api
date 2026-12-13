@@ -63,5 +63,13 @@ jobs:
       - name: Run codestyle check
         run: pnpm format:check
 
+      - name: Run unit tests
+        run: pnpm test:cov
+
       - name: Run e2e tests
         run: pnpm test:e2e
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}

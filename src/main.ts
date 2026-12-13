@@ -5,8 +5,13 @@ import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { applySecurityHeaders, buildCorsOptions } from './common/security/http-security';
+import { NodeEnv } from './config/app';
 import { SwaggerConfig } from './config/swagger';
 
+/**
+ * Registers the OpenAPI / Swagger UI at `/swagger` and raw specification at `/swagger/json`.
+ */
 function docBuilder(app: INestApplication, conf: SwaggerConfig) {
 	const documentObject = new DocumentBuilder()
 		.setTitle(conf.title)
@@ -23,11 +28,25 @@ function docBuilder(app: INestApplication, conf: SwaggerConfig) {
 	});
 }
 
+/**
+ * Bootstraps the NestJS HTTP server with security headers, strict CORS, validation, and exception filters.
+ */
 async function run() {
-	const app = await NestFactory.create(AppModule);
+	const app = await NestFactory.create<INestApplication>(AppModule);
 	const configService = app.get(ConfigService);
 	const port: number = configService.getOrThrow<number>('app.port');
+	const env: NodeEnv = configService.getOrThrow<NodeEnv>('app.env');
+	const uiUrl: string = configService.getOrThrow<string>('app.uiUrl');
+	const corsOrigins: string = configService.get<string>('app.corsOrigins') ?? '';
 	const swaggerConfig: SwaggerConfig = configService.getOrThrow<SwaggerConfig>('swagger');
+	const trustedProxies = configService.get<string>('app.trustedProxies');
+
+	if (trustedProxies) {
+		const expressInstance = app.getHttpAdapter().getInstance() as {
+			set?: (setting: string, value: string) => void;
+		};
+		expressInstance.set?.('trust proxy', trustedProxies);
+	}
 
 	const validationPipe: ValidationPipe = new ValidationPipe({
 		transform: true,
@@ -37,12 +56,10 @@ async function run() {
 	const httpExceptionFilter = new HttpExceptionFilter();
 	const prismaExceptionFilter = new PrismaExceptionFilter();
 
-	app.enableCors({
-		origin: '*',
-	});
+	applySecurityHeaders(app, env);
+	app.enableCors(buildCorsOptions(env, uiUrl, corsOrigins));
 	app.useGlobalPipes(validationPipe);
-	app.useGlobalFilters(httpExceptionFilter);
-	app.useGlobalFilters(prismaExceptionFilter);
+	app.useGlobalFilters(httpExceptionFilter, prismaExceptionFilter);
 
 	docBuilder(app, swaggerConfig);
 	await app.listen(port);

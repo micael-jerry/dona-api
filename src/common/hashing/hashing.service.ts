@@ -1,24 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
+/**
+ * Wraps bcrypt password hashing and verification behind an injectable service.
+ */
 @Injectable()
 export class HashingService {
 	/**
-	 * Hashes a plain-text value using bcrypt.
-	 *
-	 * @param plainText - The raw string to hash (e.g. a password).
-	 * @returns A bcrypt hash string ready to be stored.
+	 * Generates a salted bcrypt hash from a plain-text secret.
 	 */
 	async hash(plainText: string): Promise<string> {
 		return bcrypt.hash(plainText, await bcrypt.genSalt());
 	}
 
 	/**
-	 * Compares a plain-text value against a bcrypt hash.
-	 *
-	 * @param plainText - The raw string to verify.
-	 * @param hash      - The stored bcrypt hash to compare against.
-	 * @returns `true` if they match, `false` otherwise.
+	 * Verifies whether a plain-text secret matches a stored bcrypt hash.
 	 */
 	async compare(plainText: string, hash: string): Promise<boolean> {
 		return bcrypt.compare(plainText, hash);

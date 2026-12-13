@@ -1,0 +1,142 @@
+@startuml database-erd
+!theme plain
+hide circle
+skinparam linetype ortho
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Inter, Helvetica, Arial, sans-serif"
+skinparam defaultFontSize 12
+skinparam roundCorner 6
+skinparam shadowing false
+skinparam ClassBorderColor #475569
+skinparam ClassBackgroundColor #F8FAFC
+skinparam ArrowColor #334155
+
+title Dona API — PostgreSQL Database Schema (ERD)
+
+entity "User" as user {
+  * **id** : String <<PK, cuid2>>
+  --
+  * email : String <<UNIQUE>>
+  * pseudo : String(25) <<UNIQUE>>
+  * name : String(100)
+  password : String(100)?
+  * role : UserRole = USER
+  avatar : String?
+  * isEmailVerified : Boolean = false
+  * isOAuthGoogleProvider : Boolean = false
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+entity "UserSettings" as settings {
+  * **id** : String <<PK, cuid2>>
+  --
+  * userId : String <<FK, UNIQUE>>
+  * theme : Theme = SYSTEM
+  * language : Language = FR
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+entity "refresh_tokens (RefreshToken)" as refresh {
+  * **id** : String <<PK, cuid2>>
+  --
+  * userId : String <<FK, IDX>>
+  * tokenHash : String <<UNIQUE, SHA-256>>
+  revokedAt : DateTime?
+  * expiresAt : DateTime <<IDX>>
+  * createdAt : DateTime
+}
+
+entity "UsedToken" as used_token {
+  * **jti** : String <<PK, UUIDv4>>
+  --
+  * expiresAt : DateTime <<IDX>>
+  * usedAt : DateTime
+}
+
+entity "event_categories (EventCategory)" as category {
+  * **id** : String <<PK, cuid2>>
+  --
+  * value : String(100) <<UNIQUE>>
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+entity "events (Event)" as event {
+  * **id** : String <<PK, cuid2>>
+  --
+  userId : String? <<FK, IDX, ON DELETE SET NULL>>
+  * eventCategoryId : String <<FK, IDX, ON DELETE RESTRICT>>
+  * severity : EventSeverity = LOW
+  * status : EventStatus = ACTIVE <<IDX>>
+  * latitude : Float <<IDX(lat,lng)>>
+  * longitude : Float <<IDX(lat,lng)>>
+  * title : String(150)
+  * description : Text
+  * address : String(255)
+  imageUrl : String(500)?
+  expiresAt : DateTime? <<IDX>>
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+entity "user_confirm_events (UserConfirmEvent)" as confirm {
+  * **id** : String <<PK, cuid2>>
+  --
+  * userId : String <<FK, UNIQUE(userId,eventId)>>
+  * eventId : String <<FK, UNIQUE(userId,eventId)>>
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+entity "user_resolve_events (UserResolveEvent)" as resolve {
+  * **id** : String <<PK, cuid2>>
+  --
+  * userId : String <<FK, UNIQUE(userId,eventId)>>
+  * eventId : String <<FK, UNIQUE(userId,eventId)>>
+  * createdAt : DateTime
+  * updatedAt : DateTime
+}
+
+enum "UserRole" as role_enum {
+  USER
+  ADMIN
+}
+
+enum "Theme" as theme_enum {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+enum "Language" as lang_enum {
+  FR
+  EN
+  ES
+  MG
+}
+
+enum "EventStatus" as status_enum {
+  ACTIVE
+  RESOLVING
+  EXPIRED
+}
+
+enum "EventSeverity" as sev_enum {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+user ||--o| settings : "1:1 (Cascade)"
+user ||--o{ refresh : "1:N (Cascade)"
+user |o--o{ event : "0..1:N (SetNull)"
+category ||--o{ event : "1:N (Restrict)"
+user ||--o{ confirm : "1:N (Cascade)"
+event ||--o{ confirm : "1:N (Cascade)"
+user ||--o{ resolve : "1:N (Cascade)"
+event ||--o{ resolve : "1:N (Cascade)"
+
+@enduml

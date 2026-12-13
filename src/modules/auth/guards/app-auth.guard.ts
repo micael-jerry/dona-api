@@ -8,9 +8,8 @@ import { UserPayload } from '../payload/user.payload';
 import { AuthType } from '../types/auth.type';
 
 /**
- * Global authentication guard that verifies JWT tokens.
- * It checks the metadata set by the @Auth decorator and enforces access rules
- * (e.g., PUBLIC, ANONYMOUS, AUTHENTICATED).
+ * Global authentication guard (`APP_GUARD`) enforcing a deny-by-default policy.
+ * Requires an explicit `@Auth()` policy on every endpoint and optionally hydrates `req.user` on `PUBLIC` routes.
  */
 @Injectable()
 export class AppAuthGuard implements CanActivate {
@@ -30,29 +29,37 @@ export class AppAuthGuard implements CanActivate {
 		const req: Request = httpArgumentsHost.getRequest<Request>();
 		const authHeader: string | undefined = req.headers.authorization;
 
-		if ((authType === AuthType.ANONYMOUS && !authHeader) || authType === AuthType.PUBLIC) {
+		if (authType === AuthType.ANONYMOUS) {
+			if (authHeader) {
+				throw new UnauthorizedException('Access Denied, Anonymous access is not allowed with authorization header');
+			}
 			return true;
-		} else if (authType === AuthType.ANONYMOUS && authHeader) {
-			throw new UnauthorizedException('Access Denied, Anonymous access is not allowed with authorization header');
-		} else if (!authHeader) {
+		}
+
+		if (!authHeader) {
+			if (authType === AuthType.PUBLIC) {
+				return true;
+			}
 			throw new UnauthorizedException('Access Denied, Authorization header is required');
 		}
 
 		const [type, token]: string[] = authHeader.split(' ');
 
 		if (type.toLowerCase() !== 'bearer' || !token) {
+			if (authType === AuthType.PUBLIC) {
+				return true;
+			}
 			throw new UnauthorizedException('Access Denied, Invalid token format');
 		}
 
 		try {
-			const user: UserPayload | undefined = await this.authUtil.verifyToken<UserPayload>(token);
-			if (!user) {
-				throw new UnauthorizedException('Access Denied, Invalid token');
-			}
-
+			const user: UserPayload = await this.authUtil.verifyAccessToken(token);
 			req.user = user;
 			return true;
 		} catch {
+			if (authType === AuthType.PUBLIC) {
+				return true;
+			}
 			throw new UnauthorizedException('Access Denied, Invalid token');
 		}
 	}

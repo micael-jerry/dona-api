@@ -2,6 +2,9 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/co
 import { Request, Response } from 'express';
 import { HttpExceptionResponse } from '../dto/http-exception-response.dto';
 
+/**
+ * Normalizes all NestJS `HttpException` errors into the standard `HttpExceptionResponse` payload.
+ */
 @Catch(HttpException)
 export class HttpExceptionFilter implements ExceptionFilter {
 	catch(exception: HttpException, host: ArgumentsHost) {
@@ -21,6 +24,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
 		response.status(status).json(exceptionResponse);
 	}
 
+	/**
+	 * Extracts validation message arrays or scalar strings from the raw exception payload.
+	 */
 	private extractExceptionMessage(exception: HttpException): string[] {
 		const res: unknown = exception.getResponse();
 

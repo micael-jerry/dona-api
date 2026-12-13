@@ -3,6 +3,7 @@ import 'multer';
 import { User } from '../../../prisma/generated/client';
 import { UserUpdateInput } from '../../../prisma/generated/models';
 import { HashingService } from '../../common/hashing/hashing.service';
+import { AuthService } from '../auth/auth.service';
 import { AuthUtil } from '../auth/auth.util';
 import { SpecialTokenPurpose } from '../auth/payload/special.payload';
 import { BucketS3Service } from '../bucketS3/bucketS3.service';
@@ -11,35 +12,31 @@ import { AccountRepository } from './account.repository';
 import { ChangePasswordRequest, DeleteAccountRequest, UpdateProfileRequest } from './dto/request';
 import { DeleteAccountResponse, RequestEmailVerificationResponse } from './dto/response';
 
+/**
+ * Manages authenticated user account operations: profile updates, S3 avatar management,
+ * email verification requests, password changes, and GDPR-safe account deletion.
+ */
 @Injectable()
 export class AccountService {
 	constructor(
 		private readonly accountRepository: AccountRepository,
 		private readonly hashingService: HashingService,
 		private readonly authUtil: AuthUtil,
+		private readonly authService: AuthService,
 		private readonly mailerService: MailerService,
 		private readonly bucketS3Service: BucketS3Service,
 	) {}
 
 	/**
-	 * Retrieves the profile of a user by ID.
-	 *
-	 * @param {string} userId - User ID.
-	 * @returns {Promise<User>} The user entity.
+	 * Fetches the complete user record for the currently authenticated account.
 	 */
 	async getProfile(userId: string): Promise<User> {
 		return this.accountRepository.findById(userId);
 	}
 
 	/**
-	 * Updates simple profile details (name, pseudo, email, avatar) for the authenticated user.
-	 * Checks pseudo and email uniqueness if modified.
-	 * If email is changed, marks email as unverified and sends a new verification email.
-	 *
-	 * @param {string} userId - User ID.
-	 * @param {UpdateProfileRequest} updateData - Profile update data.
-	 * @returns {Promise<User>} The updated user entity.
-	 * @throws {ConflictException} If the chosen pseudo or email is already taken.
+	 * Updates name, pseudo, or email after verifying uniqueness; changing email resets verification status
+	 * and dispatches a fresh verification link.
 	 */
 	async updateProfile(userId: string, updateData: UpdateProfileRequest): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
@@ -76,31 +73,35 @@ export class AccountService {
 	}
 
 	/**
-	 * Uploads a new avatar image to Supabase S3 bucket and updates the user profile record.
-	 * If an existing avatar was stored in Supabase S3, it is deleted automatically.
-	 *
-	 * @param {string} userId - User ID.
-	 * @param {Express.Multer.File} file - Uploaded image file.
-	 * @returns {Promise<User>} The updated user entity.
+	 * Uploads a validated avatar image to the S3 bucket, removes any prior S3 avatar, and persists the public URL.
 	 */
 	async updateAvatar(userId: string, file: Express.Multer.File): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
-
-		const avatarUrl = await this.bucketS3Service.uploadFile(file, 'avatars');
-
-		if (currentUser.avatar && currentUser.avatar.includes('/object/public/')) {
-			await this.bucketS3Service.deleteFile(currentUser.avatar);
+		const avatarUrl = await this.bucketS3Service.replaceImage(file, 'avatars', currentUser.avatar);
+		let updatedUser: User;
+		try {
+			updatedUser = await this.accountRepository.updateProfile(userId, { avatar: avatarUrl });
+		} catch (error) {
+			await this.bucketS3Service.removeImage(avatarUrl);
+			throw error;
 		}
-
-		return this.accountRepository.updateProfile(userId, { avatar: avatarUrl });
+		await this.bucketS3Service.removeImage(currentUser.avatar);
+		return updatedUser;
 	}
 
 	/**
-	 * Sends a verification email to the user if their email is not already verified.
-	 *
-	 * @param {string} userId - User ID.
-	 * @returns {Promise<RequestEmailVerificationResponse>} Confirmation message and user email.
-	 * @throws {BadRequestException} If the email is already verified.
+	 * Removes the user's custom S3 avatar and restores their generated placeholder avatar URL.
+	 */
+	async deleteAvatar(userId: string): Promise<User> {
+		const currentUser = await this.accountRepository.findById(userId);
+		const defaultAvatar = `https://api.dicebear.com/10.x/avataaars-neutral/png?seed=${encodeURIComponent(currentUser.pseudo)}`;
+		const updatedUser = await this.accountRepository.updateProfile(userId, { avatar: defaultAvatar });
+		await this.bucketS3Service.removeImage(currentUser.avatar);
+		return updatedUser;
+	}
+
+	/**
+	 * Re-sends an email verification link if the account email has not yet been confirmed.
 	 */
 	async requestEmailVerification(userId: string): Promise<RequestEmailVerificationResponse> {
 		const user: User = await this.accountRepository.findById(userId);
@@ -119,12 +120,7 @@ export class AccountService {
 	}
 
 	/**
-	 * Changes password for an authenticated user after validating their current password.
-	 *
-	 * @param {string} userId - User ID.
-	 * @param {ChangePasswordRequest} param1 - Current and new passwords.
-	 * @returns {Promise<User>} The updated user entity.
-	 * @throws {BadRequestException} If the account has no password set (OAuth) or current password is invalid.
+	 * Verifies the current password, stores the new bcrypt hash, and revokes all active refresh sessions.
 	 */
 	async changePassword(userId: string, { currentPassword, newPassword }: ChangePasswordRequest): Promise<User> {
 		const user: User = await this.accountRepository.findById(userId);
@@ -139,18 +135,15 @@ export class AccountService {
 		}
 
 		const hashedPassword = await this.hashingService.hash(newPassword);
+		const updatedUser = await this.accountRepository.updatePassword(userId, hashedPassword);
 
-		return this.accountRepository.updatePassword(userId, hashedPassword);
+		await this.authService.revokeAllUserSessions(userId);
+
+		return updatedUser;
 	}
 
 	/**
-	 * Permanently deletes the account of an authenticated user.
-	 * Validates password for non-OAuth accounts if password is required/provided.
-	 *
-	 * @param {string} userId - User ID.
-	 * @param {DeleteAccountRequest} [dto] - Optional delete account payload containing password.
-	 * @returns {Promise<DeleteAccountResponse>} Confirmation message.
-	 * @throws {BadRequestException} If password verification fails for password-based accounts.
+	 * Permanently removes the user account and S3 avatar while keeping reported road events anonymized (`userId = null`).
 	 */
 	async deleteAccount(userId: string, dto?: DeleteAccountRequest): Promise<DeleteAccountResponse> {
 		const user: User = await this.accountRepository.findById(userId);
@@ -165,13 +158,7 @@ export class AccountService {
 			}
 		}
 
-		if (user.avatar) {
-			const url = new URL(user.avatar);
-			if (url.hostname === new URL(this.bucketS3Service.endpoint).hostname) {
-				await this.bucketS3Service.deleteFile(user.avatar);
-			}
-		}
-
+		await this.bucketS3Service.deleteFileIfManaged(user.avatar);
 		await this.accountRepository.deleteUser(userId);
 
 		return {

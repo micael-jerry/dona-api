@@ -2,6 +2,10 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../prisma/generated/client';
 
+/**
+ * Shared Prisma database client configured with the PostgreSQL driver adapter.
+ * Manages connection lifecycle hooks with the NestJS application container.
+ */
 @Injectable()
 export class DbService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
 	constructor() {
@@ -10,6 +14,7 @@ export class DbService extends PrismaClient implements OnModuleInit, OnModuleDes
 		});
 		super({ adapter });
 	}
+
 	async onModuleInit() {
 		await this.$connect();
 	}

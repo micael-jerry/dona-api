@@ -31,6 +31,7 @@ describe('EventController (e2e)', () => {
 		replaceImage: jest
 			.fn()
 			.mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/dona/events/e2e-replaced.png'),
+		removeImage: jest.fn().mockResolvedValue(undefined),
 		deleteFileIfManaged: jest.fn().mockResolvedValue(undefined),
 		isManagedUrl: jest.fn().mockReturnValue(true),
 		uploadFile: jest.fn(),
@@ -259,6 +260,7 @@ describe('EventController (e2e)', () => {
 				'https://proj.supabase.co/storage/v1/object/public/dona/events/e2e-replaced.png',
 			);
 			expect(mockBucketS3Service.replaceImage).toHaveBeenCalled();
+			expect(mockBucketS3Service.removeImage).toHaveBeenCalled();
 		});
 	});
 

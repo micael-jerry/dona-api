@@ -6,6 +6,7 @@ export const envSchema = Joi.object({
 	PORT: Joi.number().required().port(),
 	UI_URL: Joi.string().required(),
 	CORS_ORIGINS: Joi.string().optional().allow(''),
+	TRUSTED_PROXIES: Joi.string().optional().allow(''),
 	// DATABASE
 	DATABASE_URL: Joi.string().required(),
 	// JWT

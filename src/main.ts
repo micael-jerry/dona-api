@@ -39,6 +39,14 @@ async function run() {
 	const uiUrl: string = configService.getOrThrow<string>('app.uiUrl');
 	const corsOrigins: string = configService.get<string>('app.corsOrigins') ?? '';
 	const swaggerConfig: SwaggerConfig = configService.getOrThrow<SwaggerConfig>('swagger');
+	const trustedProxies = configService.get<string>('app.trustedProxies');
+
+	if (trustedProxies) {
+		const expressInstance = app.getHttpAdapter().getInstance() as {
+			set?: (setting: string, value: string) => void;
+		};
+		expressInstance.set?.('trust proxy', trustedProxies);
+	}
 
 	const validationPipe: ValidationPipe = new ValidationPipe({
 		transform: true,

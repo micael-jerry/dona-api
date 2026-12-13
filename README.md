@@ -83,6 +83,7 @@ All environment variables are validated at startup against [`src/config/env.sche
 | `PORT` | Yes | — | HTTP listening port (e.g. `3000` or `8080`). |
 | `UI_URL` | Yes | — | Frontend base URL used for CORS whitelist and email/OAuth links. |
 | `CORS_ORIGINS` | No | `""` | Optional comma-separated list of additional allowed CORS origins. |
+| `TRUSTED_PROXIES` | No | `""` | Optional comma-separated reverse-proxy IP addresses or CIDR ranges trusted to set forwarding headers. |
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string. |
 | `JWT_SECRET_KEY` | Yes | — | Secret key used to sign access and single-use action JWTs. |
 | `JWT_EXPIRES_IN` | Yes | — | Access JWT lifetime (recommended: `15m`). |

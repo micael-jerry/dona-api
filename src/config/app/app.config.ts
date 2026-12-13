@@ -6,6 +6,7 @@ export default registerAs('app', () => ({
 	port: Number.parseInt(process.env.PORT || '8080', 10),
 	uiUrl: process.env.UI_URL,
 	corsOrigins: process.env.CORS_ORIGINS || '',
+	trustedProxies: process.env.TRUSTED_PROXIES || '',
 	db: {
 		url: process.env.DATABASE_URL,
 	},

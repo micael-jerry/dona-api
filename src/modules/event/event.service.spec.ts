@@ -64,6 +64,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			findById: jest.fn().mockResolvedValue(makeDetailedEvent()),
 			findConfirmation: jest.fn().mockResolvedValue(null),
 			createConfirmation: jest.fn().mockResolvedValue({ id: 'c2' }),
+			confirmEventAtomically: jest.fn().mockResolvedValue({ kind: 'confirmed' }),
 			findResolution: jest.fn().mockResolvedValue(null),
 			createResolution: jest.fn().mockResolvedValue({ id: 'r1' }),
 			update: jest.fn().mockResolvedValue(makeDetailedEvent()),
@@ -140,6 +141,26 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 	it('expires an event after three resolutions when it has only one confirmation', () => {
 		expect(calculateResolutionStatus(1, 2)).toBe(EventStatus.EXPIRED);
+	});
+
+	it('commits confirmation votes and event TTL updates atomically', async () => {
+		(repo as unknown as { confirmEventAtomically: jest.Mock }).confirmEventAtomically = jest
+			.fn()
+			.mockResolvedValue({ kind: 'confirmed' });
+		repo.findOneWithDetails.mockResolvedValueOnce(
+			makeDetailedEvent({
+				status: EventStatus.RESOLVING,
+				_count: { confirmations: 1, resolutions: 1 },
+			}),
+		);
+
+		await service.confirmEvent('user_bob', 'evt_100');
+
+		expect((repo as unknown as { confirmEventAtomically: jest.Mock }).confirmEventAtomically).toHaveBeenCalledWith(
+			'user_bob',
+			'evt_100',
+			expect.any(Date),
+		);
 	});
 
 	it('logs expiration sweep failures and keeps subsequent sweeps enabled', async () => {
@@ -234,11 +255,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 	});
 
 	it('rejects confirmation on an already expired event', async () => {
-		repo.findOneWithDetails.mockResolvedValueOnce(
-			makeDetailedEvent({
-				status: EventStatus.EXPIRED,
-			}),
-		);
+		(repo.confirmEventAtomically as jest.Mock).mockResolvedValueOnce({ kind: 'expired' });
 
 		await expect(service.confirmEvent('user_bob', 'evt_100')).rejects.toThrow(BadRequestException);
 	});

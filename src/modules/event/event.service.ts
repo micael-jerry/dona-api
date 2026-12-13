@@ -26,7 +26,6 @@ import { EventMapper } from './event.mapper';
 import { EventRepository } from './event.repository';
 import {
 	computeBoundingBoxFromRadius,
-	computeExtendedExpiresAt,
 	computeInitialExpiresAt,
 	getDefaultTtlMinutesForCategory,
 	haversineDistanceKm,
@@ -128,35 +127,21 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 	 * Records a user's "still present" confirmation on an active event and extends its expiration window.
 	 */
 	async confirmEvent(userId: string, eventId: string): Promise<DonaEventResponseDto> {
-		const event = await this.eventRepository.findOneWithDetails(eventId, userId);
-		if (!event) {
+		const now = new Date();
+		const result = await this.eventRepository.confirmEventAtomically(userId, eventId, now);
+
+		if (result.kind === 'not_found') {
 			throw new NotFoundException('Event not found.');
 		}
-
-		const now = new Date();
-		if (event.status === EventStatus.EXPIRED || (event.expiresAt && event.expiresAt <= now)) {
+		if (result.kind === 'expired') {
 			throw new BadRequestException('Cannot confirm an expired event.');
 		}
-
-		const existingConfirmation = await this.eventRepository.findConfirmation(userId, eventId);
-		if (existingConfirmation) {
-			const message =
-				event.userId === userId
-					? 'You have already confirmed this event upon creation.'
-					: 'You have already marked this event as still present.';
+		if (result.kind === 'duplicate') {
+			const message = result.isOwner
+				? 'You have already confirmed this event upon creation.'
+				: 'You have already marked this event as still present.';
 			throw new ConflictException(message);
 		}
-
-		await this.eventRepository.createConfirmation(userId, eventId);
-
-		const extendedExpiresAt = computeExtendedExpiresAt(event.expiresAt, event.eventCategory?.value, now);
-		const nextConfirmations = event._count.confirmations + 1;
-		const shouldRestoreActive = event.status === EventStatus.RESOLVING && nextConfirmations > event._count.resolutions;
-
-		await this.eventRepository.update(eventId, {
-			expiresAt: extendedExpiresAt,
-			...(shouldRestoreActive && { status: EventStatus.ACTIVE }),
-		});
 
 		return this.findOnePersonalized(eventId, userId);
 	}

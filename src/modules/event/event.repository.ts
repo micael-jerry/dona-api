@@ -9,6 +9,7 @@ import {
 import { EventUncheckedCreateInput, EventUpdateInput } from '../../../prisma/generated/models';
 import { Injectable } from '@nestjs/common';
 import { DbService } from '../../db/db.service';
+import { computeExtendedExpiresAt } from './utils/event-geo-ttl.util';
 
 export type EventWithDetails = Prisma.EventGetPayload<{
 	include: {
@@ -45,6 +46,9 @@ export type EventWithDetails = Prisma.EventGetPayload<{
 
 export type ResolveEventResult =
 	{ kind: 'not_found' } | { kind: 'expired' } | { kind: 'duplicate' } | { kind: 'resolved'; status: EventStatus };
+
+export type ConfirmEventResult =
+	{ kind: 'not_found' } | { kind: 'expired' } | { kind: 'duplicate'; isOwner: boolean } | { kind: 'confirmed' };
 
 export function calculateResolutionStatus(confirmations: number, resolutions: number): EventStatus {
 	const nextResolutions = resolutions + 1;
@@ -115,6 +119,73 @@ export class EventRepository {
 				eventId,
 			},
 		});
+	}
+
+	async confirmEventAtomically(userId: string, eventId: string, now = new Date()): Promise<ConfirmEventResult> {
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			try {
+				return await this.dbService.$transaction(
+					async (tx) => {
+						await tx.$queryRaw`SELECT "id" FROM "events" WHERE "id" = ${eventId} FOR UPDATE`;
+
+						const event = await tx.event.findUnique({
+							where: { id: eventId },
+							include: this.buildDetailsInclude(userId),
+						});
+						if (!event) {
+							return { kind: 'not_found' };
+						}
+						if (event.status === EventStatus.EXPIRED || (event.expiresAt && event.expiresAt <= now)) {
+							return { kind: 'expired' };
+						}
+
+						const existingConfirmation = await tx.userConfirmEvent.findUnique({
+							where: { userId_eventId: { userId, eventId } },
+						});
+						if (existingConfirmation) {
+							return { kind: 'duplicate', isOwner: event.userId === userId };
+						}
+
+						try {
+							await tx.userConfirmEvent.create({ data: { userId, eventId } });
+						} catch (error) {
+							if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+								return { kind: 'duplicate', isOwner: event.userId === userId };
+							}
+							throw error;
+						}
+
+						const nextConfirmations = event._count.confirmations + 1;
+						const shouldRestoreActive =
+							event.status === EventStatus.RESOLVING && nextConfirmations > event._count.resolutions;
+						const extendedExpiresAt = computeExtendedExpiresAt(event.expiresAt, event.eventCategory?.value, now);
+
+						await tx.event.update({
+							where: { id: eventId },
+							data: {
+								expiresAt: extendedExpiresAt,
+								...(shouldRestoreActive && { status: EventStatus.ACTIVE }),
+							},
+						});
+
+						return { kind: 'confirmed' };
+					},
+					{
+						isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+						maxWait: 5_000,
+						timeout: 10_000,
+					},
+				);
+			} catch (error) {
+				if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034' && attempt < 2) {
+					await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+					continue;
+				}
+				throw error;
+			}
+		}
+
+		throw new Error('Unable to confirm event after retrying serialization conflicts.');
 	}
 
 	async findResolution(userId: string, eventId: string): Promise<UserResolveEvent | null> {

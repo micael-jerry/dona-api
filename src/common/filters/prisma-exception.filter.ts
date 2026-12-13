@@ -1,35 +1,68 @@
-import {
-	BadRequestException,
-	Catch,
-	ConflictException,
-	ExceptionFilter,
-	InternalServerErrorException,
-	NotFoundException,
-} from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus, Logger } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { Prisma } from '../../../prisma/generated/client';
+import { HttpExceptionResponse } from '../dto/http-exception-response.dto';
+
+interface MappedPrismaError {
+	status: HttpStatus;
+	type: string;
+	message: string;
+}
 
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
-	catch(exception: Prisma.PrismaClientKnownRequestError) {
+	private readonly logger = new Logger(PrismaExceptionFilter.name);
+
+	catch(exception: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost): void {
+		const ctx = host.switchToHttp();
+		const response = ctx.getResponse<Response>();
+		const request = ctx.getRequest<Request>();
+
+		const mapped = this.mapErrorCode(exception);
+		const body: HttpExceptionResponse = {
+			status: mapped.status,
+			type: mapped.type,
+			message: [mapped.message],
+			timestamp: new Date(),
+			path: request.url,
+		};
+
+		response.status(mapped.status).json(body);
+	}
+
+	private mapErrorCode(exception: Prisma.PrismaClientKnownRequestError): MappedPrismaError {
 		switch (exception.code) {
 			case 'P2025':
-				// NotFoundError: Record not found
-				throw new NotFoundException(`Resource not found.`);
+				return {
+					status: HttpStatus.NOT_FOUND,
+					type: 'NotFoundException',
+					message: 'Resource not found.',
+				};
 			case 'P2002':
-				// Unique constraint failed
-				throw new ConflictException(`Unique constraint failed on the field(s).`);
+				return {
+					status: HttpStatus.CONFLICT,
+					type: 'ConflictException',
+					message: 'Unique constraint failed on the field(s).',
+				};
 			case 'P2016':
-				// Query interpretation error
-				throw new BadRequestException(`Query interpretation error`);
+				return {
+					status: HttpStatus.BAD_REQUEST,
+					type: 'BadRequestException',
+					message: 'Query interpretation error.',
+				};
 			case 'P2003':
-				// Foreign key constraint failed
-				throw new BadRequestException(`Foreign key constraint failed on the field.`);
+				return {
+					status: HttpStatus.BAD_REQUEST,
+					type: 'BadRequestException',
+					message: 'Foreign key constraint failed on the field.',
+				};
 			default:
-				break;
+				this.logger.error(`Unhandled Prisma error [${exception.code}]: ${exception.message}`);
+				return {
+					status: HttpStatus.INTERNAL_SERVER_ERROR,
+					type: 'InternalServerErrorException',
+					message: 'An unexpected database error occurred.',
+				};
 		}
-		throw new InternalServerErrorException(exception.message, {
-			cause: exception.cause,
-			description: `Prisma error code: ${exception.code}`,
-		});
 	}
 }

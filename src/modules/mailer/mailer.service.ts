@@ -53,9 +53,10 @@ export class MailerService {
 
 		this.transport.sendMail(sendMailOptions, (err, info) => {
 			if (err) {
-				this.logger.error(`ERROR TO SEND WELCOME EMAIL TO MAIL ${to.join(', ')}`, err);
+				this.logger.error(`Failed to send email "${subject}" to ${to.join(', ')}`, err);
+				return;
 			}
-			this.logger.log(`WELCOME EMAIL SENDED TO ${to.join(', ')}`, info);
+			this.logger.log(`Email "${subject}" sent to ${to.join(', ')}`, info);
 		});
 	}
 

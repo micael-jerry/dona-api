@@ -43,6 +43,14 @@ export type EventWithDetails = Prisma.EventGetPayload<{
 	};
 }>;
 
+export type ResolveEventResult =
+	{ kind: 'not_found' } | { kind: 'expired' } | { kind: 'duplicate' } | { kind: 'resolved'; status: EventStatus };
+
+export function calculateResolutionStatus(confirmations: number, resolutions: number): EventStatus {
+	const nextResolutions = resolutions + 1;
+	return nextResolutions >= 3 && nextResolutions >= confirmations ? EventStatus.EXPIRED : EventStatus.RESOLVING;
+}
+
 /**
  * Persistence gateway for road events, categories, community confirmations, and resolution votes.
  * Uses strictly generated Prisma client types without raw SQL coupling.
@@ -127,6 +135,69 @@ export class EventRepository {
 				eventId,
 			},
 		});
+	}
+
+	async resolveEventAtomically(userId: string, eventId: string, now = new Date()): Promise<ResolveEventResult> {
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			try {
+				return await this.dbService.$transaction(
+					async (tx) => {
+						await tx.$queryRaw`SELECT "id" FROM "events" WHERE "id" = ${eventId} FOR UPDATE`;
+
+						const event = await tx.event.findUnique({
+							where: { id: eventId },
+							include: this.buildDetailsInclude(userId),
+						});
+						if (!event) {
+							return { kind: 'not_found' };
+						}
+						if (event.status === EventStatus.EXPIRED || (event.expiresAt && event.expiresAt <= now)) {
+							return { kind: 'expired' };
+						}
+
+						const existingResolution = await tx.userResolveEvent.findUnique({
+							where: { userId_eventId: { userId, eventId } },
+						});
+						if (existingResolution) {
+							return { kind: 'duplicate' };
+						}
+
+						try {
+							await tx.userResolveEvent.create({ data: { userId, eventId } });
+						} catch (error) {
+							if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+								return { kind: 'duplicate' };
+							}
+							throw error;
+						}
+
+						const nextStatus = calculateResolutionStatus(event._count.confirmations, event._count.resolutions);
+
+						if (event.status !== nextStatus) {
+							await tx.event.update({
+								where: { id: eventId },
+								data: { status: nextStatus },
+							});
+						}
+
+						return { kind: 'resolved', status: nextStatus };
+					},
+					{
+						isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+						maxWait: 5_000,
+						timeout: 10_000,
+					},
+				);
+			} catch (error) {
+				if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034' && attempt < 2) {
+					await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+					continue;
+				}
+				throw error;
+			}
+		}
+
+		throw new Error('Unable to resolve event after retrying serialization conflicts.');
 	}
 
 	async update(id: string, data: EventUpdateInput): Promise<Event> {

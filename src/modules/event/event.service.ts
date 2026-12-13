@@ -161,29 +161,17 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 	 * Records a user's "no longer present" resolution vote and transitions the event to `RESOLVING` or `EXPIRED`.
 	 */
 	async resolveEvent(userId: string, eventId: string): Promise<DonaEventResponseDto> {
-		const event = await this.eventRepository.findOneWithDetails(eventId, userId);
-		if (!event) {
+		const now = new Date();
+		const result = await this.eventRepository.resolveEventAtomically(userId, eventId, now);
+
+		if (result.kind === 'not_found') {
 			throw new NotFoundException('Event not found.');
 		}
-
-		const now = new Date();
-		if (event.status === EventStatus.EXPIRED || (event.expiresAt && event.expiresAt <= now)) {
+		if (result.kind === 'expired') {
 			throw new BadRequestException('This event has already expired.');
 		}
-
-		const existingResolution = await this.eventRepository.findResolution(userId, eventId);
-		if (existingResolution) {
+		if (result.kind === 'duplicate') {
 			throw new ConflictException('You have already marked this event as resolved.');
-		}
-
-		await this.eventRepository.createResolution(userId, eventId);
-
-		const nextResolutions = event._count.resolutions + 1;
-		const shouldExpire = nextResolutions >= 3 && nextResolutions >= event._count.confirmations;
-		const nextStatus = shouldExpire ? EventStatus.EXPIRED : EventStatus.RESOLVING;
-
-		if (event.status !== nextStatus) {
-			await this.eventRepository.update(eventId, { status: nextStatus });
 		}
 
 		return this.findOnePersonalized(eventId, userId);

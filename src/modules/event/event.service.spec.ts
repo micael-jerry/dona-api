@@ -4,7 +4,7 @@ import 'multer';
 import { EventSeverity, EventStatus } from '../../../prisma/generated/enums';
 import { NodeEnv } from '../../config/app';
 import { BucketS3Service } from '../bucketS3/bucketS3.service';
-import { EventRepository, EventWithDetails } from './event.repository';
+import { calculateResolutionStatus, EventRepository, EventWithDetails } from './event.repository';
 import { EventService } from './event.service';
 
 const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
@@ -134,29 +134,33 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		]);
 	});
 
+	it('expires an event after three resolutions when it has only one confirmation', () => {
+		expect(calculateResolutionStatus(1, 2)).toBe(EventStatus.EXPIRED);
+	});
+
 	it('records user resolution vote, transitions status to RESOLVING, and rejects duplicate resolution', async () => {
-		repo.findOneWithDetails
-			.mockResolvedValueOnce(makeDetailedEvent({ status: EventStatus.ACTIVE }))
-			.mockResolvedValueOnce(
-				makeDetailedEvent({
-					status: EventStatus.RESOLVING,
-					_count: { confirmations: 1, resolutions: 1 },
-					resolutions: [{ id: 'r1' }],
-				}),
-			);
+		(repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically = jest
+			.fn()
+			.mockResolvedValue({ kind: 'resolved', status: EventStatus.RESOLVING });
+		repo.findOneWithDetails.mockResolvedValueOnce(
+			makeDetailedEvent({
+				status: EventStatus.RESOLVING,
+				_count: { confirmations: 1, resolutions: 1 },
+				resolutions: [{ id: 'r1' }],
+			}),
+		);
 
 		const resolvedDto = await service.resolveEvent('user_bob', 'evt_100');
 
-		expect(repo.createResolution.mock.calls[0]).toEqual(['user_bob', 'evt_100']);
-		expect(repo.update.mock.calls[0]).toEqual(['evt_100', { status: EventStatus.RESOLVING }]);
+		expect((repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically).toHaveBeenCalledWith(
+			'user_bob',
+			'evt_100',
+			expect.any(Date),
+		);
 		expect(resolvedDto.hasUserResolved).toBe(true);
 
-		repo.findResolution.mockResolvedValueOnce({
-			id: 'r1',
-			userId: 'user_bob',
-			eventId: 'evt_100',
-			createdAt: new Date(),
-			updatedAt: new Date(),
+		(repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically.mockResolvedValueOnce({
+			kind: 'duplicate',
 		});
 
 		await expect(service.resolveEvent('user_bob', 'evt_100')).rejects.toThrow(ConflictException);

@@ -110,6 +110,7 @@ export class BucketS3Service {
 			this.logger.log(`File deleted successfully from S3: ${key}`);
 		} catch (error) {
 			this.logger.warn(`Failed to delete file from S3: ${fileUrlOrKey}`, error);
+			throw error;
 		}
 	}
 

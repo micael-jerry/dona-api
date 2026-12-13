@@ -70,6 +70,14 @@ describe('BucketS3Service', () => {
 		expect(service.isManagedUrl(null)).toBe(false);
 	});
 
+	it('reports managed S3 deletion failures instead of silently succeeding', async () => {
+		mockSend.mockRejectedValueOnce(new Error('S3 unavailable'));
+
+		await expect(
+			service.deleteFileIfManaged('https://proj.supabase.co/storage/v1/object/public/dona/avatars/old-avatar.jpg'),
+		).rejects.toThrow('S3 unavailable');
+	});
+
 	it('replaces an existing managed S3 image and deletes the previous object, while ignoring external URLs', async () => {
 		const oldManagedUrl = 'https://proj.supabase.co/storage/v1/object/public/dona/events/old-photo.jpg';
 

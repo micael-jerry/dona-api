@@ -6,7 +6,10 @@ import { UserRole } from '../../../../prisma/generated/browser';
 import { Roles } from '../decorators/roles.decorator';
 import { UserPayload } from '../payload/user.payload';
 
-// Global guard registered after AppAuthGuard to enforce @Roles() declared at method or controller level
+/**
+ * Global RBAC guard (`APP_GUARD`) running after `AppAuthGuard` to enforce `@Roles()` metadata
+ * declared at either the method or controller level.
+ */
 @Injectable()
 export class RolesGuard implements CanActivate {
 	constructor(private readonly reflector: Reflector) {}

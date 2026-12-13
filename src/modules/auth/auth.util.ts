@@ -8,6 +8,10 @@ import { UserPayload } from './payload/user.payload';
 
 type SpecialTokenSubject = Pick<User, 'id' | 'email' | 'role'>;
 
+/**
+ * Cryptographic token helper managing JWT access tokens, single-use JTI special tokens,
+ * and SHA-256 hashed opaque refresh tokens.
+ */
 @Injectable()
 export class AuthUtil {
 	constructor(
@@ -15,7 +19,9 @@ export class AuthUtil {
 		private readonly authRepository: AuthRepository,
 	) {}
 
-	// Signs a standard Bearer access token scoped strictly to ACCESS usage with a revocable JTI
+	/**
+	 * Signs a Bearer access JWT scoped strictly to `AuthTokenPurpose.ACCESS` with a revocable JTI.
+	 */
 	genAuthToken(userPayload: UserPayload): Promise<string> {
 		const { id, email, pseudo, name, role, isEmailVerified, isOAuthGoogleProvider } = userPayload;
 		const payload: UserPayload = {
@@ -37,7 +43,9 @@ export class AuthUtil {
 		return this.jwtService.verifyAsync<T>(token);
 	}
 
-	// Validates a Bearer access token, rejecting special tokens or explicitly logged-out JTIs
+	/**
+	 * Verifies an API Bearer access token, rejecting special-purpose tokens or logged-out JTIs.
+	 */
 	async verifyAccessToken(token: string): Promise<UserPayload> {
 		let payload: UserPayload;
 
@@ -58,7 +66,9 @@ export class AuthUtil {
 		return payload;
 	}
 
-	// Immediately blacklists an access token's JTI upon logout
+	/**
+	 * Records an access token's JTI in `UsedToken` so it cannot be reused after logout.
+	 */
 	async revokeAccessToken(payload: Pick<UserPayload, 'jti' | 'exp'>): Promise<void> {
 		if (!payload.jti) {
 			return;
@@ -72,7 +82,9 @@ export class AuthUtil {
 		await this.safeConsumeJti(payload.jti, expiresAt);
 	}
 
-	// Generates a single-use JWT bound to a specific SpecialTokenPurpose
+	/**
+	 * Signs a single-use JWT bound to a dedicated `SpecialTokenPurpose` (`verify-email`, `reset-password`, `oauth-exchange`).
+	 */
 	genSpecialToken(
 		{ id, email, role }: SpecialTokenSubject,
 		purpose: SpecialTokenPurpose,
@@ -84,7 +96,9 @@ export class AuthUtil {
 		return this.jwtService.signAsync(specialPayload, { expiresIn });
 	}
 
-	// Verifies a single-use special token, enforcing its exact purpose before consuming its JTI
+	/**
+	 * Verifies a single-use special token and enforces `expectedPurpose` before consuming its JTI.
+	 */
 	async verifyAndConsumeSpecialToken<T extends SpecialPayload>(
 		token: string,
 		expectedPurpose: SpecialTokenPurpose,
@@ -111,6 +125,9 @@ export class AuthUtil {
 		return payload;
 	}
 
+	/**
+	 * Generates a high-entropy opaque refresh token alongside its SHA-256 storage digest.
+	 */
 	generateOpaqueRefreshToken(): { rawToken: string; tokenHash: string } {
 		const rawToken = randomBytes(48).toString('base64url');
 		return {
@@ -119,6 +136,9 @@ export class AuthUtil {
 		};
 	}
 
+	/**
+	 * Computes the deterministic SHA-256 hex digest of a raw opaque refresh token.
+	 */
 	hashRefreshToken(rawToken: string): string {
 		return createHash('sha256').update(rawToken).digest('hex');
 	}

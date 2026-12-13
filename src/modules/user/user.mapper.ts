@@ -2,6 +2,9 @@ import { User } from '../../../prisma/generated/client';
 import { UserPayload } from '../auth/payload/user.payload';
 import { UserResponse } from './dto/user-response.dto';
 
+/**
+ * Maps Prisma `User` entities to safe public DTOs and JWT claims payloads (stripping password hashes).
+ */
 export class UserMapper {
 	static toDto(entity: User): UserResponse {
 		return {

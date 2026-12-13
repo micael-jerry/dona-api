@@ -11,6 +11,9 @@ const CATEGORY_DEFAULT_TTL_MINUTES: Record<string, number> = {
 	other: 120,
 };
 
+/**
+ * Returns the default expiration time-to-live (in minutes) configured for an incident category slug.
+ */
 export function getDefaultTtlMinutesForCategory(categoryValue?: string | null): number {
 	if (!categoryValue) {
 		return 120;
@@ -19,6 +22,9 @@ export function getDefaultTtlMinutesForCategory(categoryValue?: string | null): 
 	return Object.hasOwn(CATEGORY_DEFAULT_TTL_MINUTES, key) ? CATEGORY_DEFAULT_TTL_MINUTES[key] : 120;
 }
 
+/**
+ * Resolves the initial `expiresAt` timestamp from either a validated future date or the category's default TTL.
+ */
 export function computeInitialExpiresAt(
 	categoryValue?: string | null,
 	explicitExpiresAt?: string | Date | null,
@@ -36,6 +42,9 @@ export function computeInitialExpiresAt(
 	return new Date(now.getTime() + ttlMinutes * 60_000);
 }
 
+/**
+ * Extends an active event's expiration window by 50% of its category TTL upon confirmation, capped at 2x default TTL.
+ */
 export function computeExtendedExpiresAt(
 	currentExpiresAt: Date | null,
 	categoryValue?: string | null,
@@ -50,6 +59,9 @@ export function computeExtendedExpiresAt(
 	return extended > maxAllowedExpiry ? maxAllowedExpiry : extended;
 }
 
+/**
+ * Computes a latitude/longitude SQL bounding box enclosing a circular radius around `(lat, lng)`.
+ */
 export function computeBoundingBoxFromRadius(
 	lat: number,
 	lng: number,
@@ -67,6 +79,9 @@ export function computeBoundingBoxFromRadius(
 	};
 }
 
+/**
+ * Computes great-circle distance in kilometers between two GPS coordinates using the Haversine formula.
+ */
 export function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
 	const toRad = (deg: number) => (deg * Math.PI) / 180;
 	const dLat = toRad(lat2 - lat1);

@@ -14,6 +14,10 @@ import { UserPayload } from './payload/user.payload';
 
 const TOKEN_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
+/**
+ * Orchestrates user registration, local/OAuth authentication, rotatable refresh sessions,
+ * email verification, and password recovery flows.
+ */
 @Injectable()
 export class AuthService implements OnModuleInit, OnModuleDestroy {
 	private cleanupTimer?: NodeJS.Timeout;
@@ -43,6 +47,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		}
 	}
 
+	/**
+	 * Registers a user with a bcrypt-hashed password and dispatches welcome + email verification messages.
+	 */
 	async signup({ password, ...rest }: SignupRequest): Promise<User> {
 		const hashedPassword = await this.hashingService.hash(password);
 
@@ -60,6 +67,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return createdUser;
 	}
 
+	/**
+	 * Verifies local email/password credentials; rejects passwordless OAuth accounts with a clear message.
+	 */
 	async validateUser(email: string, pass: string): Promise<User | null> {
 		let user: User;
 
@@ -76,6 +86,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return (await this.hashingService.compare(pass, user.password)) ? user : null;
 	}
 
+	/**
+	 * Establishes a new authenticated session by issuing a short-lived JWT access token and a hashed refresh token.
+	 */
 	async login(userPayload: UserPayload): Promise<{ token: string; refreshToken: string; user: User }> {
 		const user = await this.authRepository.findUserByEmail(userPayload.email);
 		const freshPayload = UserMapper.toPayload(user);
@@ -93,7 +106,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		};
 	}
 
-	// Rotates a valid refresh token and revokes all user sessions if replay of a used token is detected
+	/**
+	 * Rotates a valid refresh token and revokes all user sessions immediately if replay of a consumed token is detected.
+	 */
 	async refreshSession(rawRefreshToken: string): Promise<{ token: string; refreshToken: string; user: User }> {
 		const tokenHash = this.authUtil.hashRefreshToken(rawRefreshToken);
 		const storedToken = await this.authRepository.findRefreshTokenByHash(tokenHash);
@@ -131,6 +146,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		};
 	}
 
+	/**
+	 * Immediately revokes the caller's current access token JTI and optional refresh token.
+	 */
 	async logout(currentUser: UserPayload, rawRefreshToken?: string): Promise<LogoutResponse> {
 		await this.authUtil.revokeAccessToken(currentUser);
 
@@ -142,6 +160,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return { message: 'Logged out successfully' };
 	}
 
+	/**
+	 * Revokes the current access token JTI and invalidates all active refresh tokens across the user's devices.
+	 */
 	async logoutAll(currentUser: UserPayload): Promise<LogoutResponse> {
 		await this.authUtil.revokeAccessToken(currentUser);
 		await this.authRepository.revokeAllUserRefreshTokens(currentUser.id);
@@ -149,11 +170,16 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return { message: 'All active sessions have been revoked' };
 	}
 
+	/**
+	 * Invalidates all active refresh tokens for a user (used after password changes or resets).
+	 */
 	async revokeAllUserSessions(userId: string): Promise<void> {
 		await this.authRepository.revokeAllUserRefreshTokens(userId);
 	}
 
-	// Issues a 60-second single-use OAuth exchange code so JWTs are never exposed in redirect URLs
+	/**
+	 * Issues a 60-second single-use OAuth exchange code so access tokens are never exposed in redirect query strings.
+	 */
 	generateOAuthExchangeCode(currentUser: UserPayload): Promise<string> {
 		return this.authUtil.genSpecialToken(
 			{ id: currentUser.id, email: currentUser.email, role: currentUser.role },
@@ -162,6 +188,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		);
 	}
 
+	/**
+	 * Consumes a single-use OAuth exchange code and returns a full access + refresh token session.
+	 */
 	async exchangeOAuthCode(code: string): Promise<{ token: string; refreshToken: string; user: User }> {
 		const payload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
 			code,
@@ -172,6 +201,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return this.login(UserMapper.toPayload(user));
 	}
 
+	/**
+	 * Consumes an email-verification token and marks the user's email address as verified.
+	 */
 	async verifyEmail(verifyEmailToken: string): Promise<User> {
 		const payload: SpecialPayload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
 			verifyEmailToken,
@@ -187,6 +219,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return this.authRepository.setEmailVerified(user.email);
 	}
 
+	/**
+	 * Sends a single-use password reset email if the user owns a verified email address.
+	 */
 	async resetPasswordRequest({ email }: ResetPasswordRequestRequest): Promise<ResetPasswordRequestResponse> {
 		const user: User = await this.authRepository.findUserByEmail(email);
 
@@ -202,6 +237,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		return { email: user.email };
 	}
 
+	/**
+	 * Consumes a password-reset token, updates the user's password hash, and revokes all existing sessions.
+	 */
 	async resetPassword({ resetPasswordToken, newPassword }: ResetPasswordRequest): Promise<User> {
 		const payload: SpecialPayload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
 			resetPasswordToken,

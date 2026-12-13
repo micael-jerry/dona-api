@@ -4,7 +4,10 @@ import { AUTH_TYPE_METADATA_KEY } from '../constants/auth-type-metadata-key.cons
 import { AuthType } from '../types/auth.type';
 import { Roles } from './roles.decorator';
 
-// Declarative authentication metadata read by global AppAuthGuard and RolesGuard (APP_GUARD)
+/**
+ * Attaches route or controller access policy metadata (`PUBLIC`, `ANONYMOUS`, `AUTHENTICATED`, `ROLE_BASED`)
+ * evaluated globally by `AppAuthGuard` and `RolesGuard`.
+ */
 export const Auth = (type: AuthType, userRole: UserRole[] = []) => {
 	const decorators: Array<ClassDecorator | MethodDecorator | PropertyDecorator> = [
 		SetMetadata(AUTH_TYPE_METADATA_KEY, type),

@@ -1,4 +1,3 @@
-import { Injectable } from '@nestjs/common';
 import {
 	Event,
 	EventCategory,
@@ -8,6 +7,7 @@ import {
 	UserResolveEvent,
 } from '../../../prisma/generated/client';
 import { EventUncheckedCreateInput, EventUpdateInput } from '../../../prisma/generated/models';
+import { Injectable } from '@nestjs/common';
 import { DbService } from '../../db/db.service';
 
 export type EventWithDetails = Prisma.EventGetPayload<{
@@ -43,6 +43,10 @@ export type EventWithDetails = Prisma.EventGetPayload<{
 	};
 }>;
 
+/**
+ * Persistence gateway for road events, categories, community confirmations, and resolution votes.
+ * Uses strictly generated Prisma client types without raw SQL coupling.
+ */
 @Injectable()
 export class EventRepository {
 	constructor(private readonly dbService: DbService) {}
@@ -59,7 +63,9 @@ export class EventRepository {
 		});
 	}
 
-	// Creates an event and its initial author confirmation in a single database transaction
+	/**
+	 * Creates an event and records the author's initial confirmation atomically in a single transaction.
+	 */
 	async createWithConfirmation(data: EventUncheckedCreateInput): Promise<Event> {
 		return this.dbService.$transaction(async (tx) => {
 			const newEvent = await tx.event.create({ data });
@@ -136,6 +142,9 @@ export class EventRepository {
 		});
 	}
 
+	/**
+	 * Marks all non-expired events whose `expiresAt` timestamp has elapsed as `EXPIRED`.
+	 */
 	async expireStaleEvents(now = new Date()): Promise<number> {
 		const result = await this.dbService.event.updateMany({
 			where: {
@@ -150,6 +159,9 @@ export class EventRepository {
 		return result.count;
 	}
 
+	/**
+	 * Fetches events matching `where` with author reputation counts and caller-specific vote state.
+	 */
 	async findAllWithDetails(
 		userId: string | null = null,
 		where: Prisma.EventWhereInput = {},
@@ -165,6 +177,9 @@ export class EventRepository {
 		});
 	}
 
+	/**
+	 * Fetches a single event by ID with full category, author, and caller-specific vote details.
+	 */
 	async findOneWithDetails(id: string, userId: string | null = null): Promise<EventWithDetails | null> {
 		return this.dbService.event.findUnique({
 			where: { id },

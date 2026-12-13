@@ -33,6 +33,10 @@ import {
 
 const EXPIRATION_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
 
+/**
+ * Application service governing road event creation, S3 photo lifecycle, spatial map queries,
+ * community confirmation/resolution voting, and automatic TTL expiration.
+ */
 @Injectable()
 export class EventService implements OnModuleInit, OnModuleDestroy {
 	private expirationTimer?: NodeJS.Timeout;
@@ -60,6 +64,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		}
 	}
 
+	/**
+	 * Lists all supported incident categories with their default TTL durations.
+	 */
 	async findCategories(): Promise<EventCategoryResponseDto[]> {
 		const categories = await this.eventRepository.findAllCategories();
 		return categories.map((cat) => ({
@@ -69,7 +76,10 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		}));
 	}
 
-	// Creates an event with automatic category TTL, optional S3 photo upload, and transactional author signal
+	/**
+	 * Creates a road event with category TTL, uploads any attached photo to S3 (with compensating cleanup on DB failure),
+	 * and records the author's initial confirmation.
+	 */
 	async create(
 		userId: string,
 		createEventDto: CreateEventRequest,
@@ -110,7 +120,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		}
 	}
 
-	// Confirms that an active event is still present and extends its TTL window
+	/**
+	 * Records a user's "still present" confirmation on an active event and extends its expiration window.
+	 */
 	async confirmEvent(userId: string, eventId: string): Promise<DonaEventResponseDto> {
 		const event = await this.eventRepository.findOneWithDetails(eventId, userId);
 		if (!event) {
@@ -145,7 +157,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return this.findOnePersonalized(eventId, userId);
 	}
 
-	// Reports that an event is no longer present ("Resolved") and advances its lifecycle status
+	/**
+	 * Records a user's "no longer present" resolution vote and transitions the event to `RESOLVING` or `EXPIRED`.
+	 */
 	async resolveEvent(userId: string, eventId: string): Promise<DonaEventResponseDto> {
 		const event = await this.eventRepository.findOneWithDetails(eventId, userId);
 		if (!event) {
@@ -175,7 +189,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return this.findOnePersonalized(eventId, userId);
 	}
 
-	// Retrieves events with spatial filtering (bbox or radius), status/TTL exclusion, and safe pagination
+	/**
+	 * Retrieves events filtered by bounding box or Haversine radius, excluding expired records by default.
+	 */
 	async findAllPersonalized(
 		userId: string | null = null,
 		query: GetEventsQueryDto = {},
@@ -188,7 +204,6 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		const hasRadiusFilter = query.lat !== undefined && query.lng !== undefined;
 		const radiusKm = query.radiusKm ?? 10;
 
-		// Fetch candidates inside SQL bounding box, then refine with exact Haversine distance when radius search is active
 		const dbLimit = hasRadiusFilter ? Math.min(500, limit * 3) : limit;
 		const dbSkip = hasRadiusFilter ? 0 : offset;
 
@@ -203,6 +218,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return filteredEvents.map((event) => EventMapper.toDto(event, userId));
 	}
 
+	/**
+	 * Retrieves a single event by ID with personalized `isOwner`, `hasUserConfirmed`, and `hasUserResolved` flags.
+	 */
 	async findOnePersonalized(id: string, userId: string | null = null): Promise<DonaEventResponseDto> {
 		const event = await this.eventRepository.findOneWithDetails(id, userId);
 		if (!event) {
@@ -212,6 +230,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return EventMapper.toDto(event, userId);
 	}
 
+	/**
+	 * Updates event metadata (and optionally replaces its S3 photo) if the caller is the author or an `ADMIN`.
+	 */
 	async update(
 		userId: string,
 		id: string,
@@ -241,7 +262,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return this.findOnePersonalized(id, userId);
 	}
 
-	// Uploads or replaces an event image in the S3 bucket and stores only the bucket URL
+	/**
+	 * Uploads or replaces an incident photo in the S3 bucket and persists only the public URL.
+	 */
 	async updateImage(
 		userId: string,
 		id: string,
@@ -255,7 +278,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return this.findOnePersonalized(id, userId);
 	}
 
-	// Deletes an event's stored S3 photo and clears imageUrl in the database
+	/**
+	 * Deletes an event's stored S3 image and clears `imageUrl` in PostgreSQL.
+	 */
 	async removeImage(userId: string, id: string, userRole?: UserRole): Promise<DonaEventResponseDto> {
 		const event = await this.assertCanModifyEvent(userId, id, userRole);
 		await this.bucketS3Service.deleteFileIfManaged(event.imageUrl);
@@ -264,7 +289,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		return this.findOnePersonalized(id, userId);
 	}
 
-	// Deletes the event record and cleans up any associated S3 photo from the bucket
+	/**
+	 * Deletes an event and removes its associated S3 photo if the caller is the author or an `ADMIN`.
+	 */
 	async remove(userId: string, id: string, userRole?: UserRole): Promise<DeleteEventResponse> {
 		const event = await this.assertCanModifyEvent(userId, id, userRole);
 

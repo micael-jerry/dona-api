@@ -4,6 +4,10 @@ import { EventWithDetails } from './event.repository';
 
 const ANONYMIZED_AVATAR_URL = 'https://api.dicebear.com/10.x/avataaars-neutral/png?seed=deleted';
 
+/**
+ * Transforms detailed Prisma event records into personalized `DonaEventResponseDto` payloads,
+ * computing net veracity score, effective expiration status, and anonymized author fallbacks.
+ */
 export class EventMapper {
 	static toDto(event: EventWithDetails, currentUserId: string | null = null): DonaEventResponseDto {
 		const confirmationsCount = event._count.confirmations;

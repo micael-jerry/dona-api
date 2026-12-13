@@ -1,13 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import nodemailer, { SendMailOptions, SMTPSentMessageInfo, SMTPTransportOptions, type Mail } from 'nodemailer';
 import { User } from '../../../prisma/generated/client';
 import { NodeEnv } from '../../config/app';
 import { MailObjectEntity } from './entity/mail-object.entity';
 import { ResetPasswordEmail } from './template/reset-password.template';
 import { VerifyEmail } from './template/verify-email.template';
 import { WelcomeEmail } from './template/welcome.template';
-import nodemailer, { SendMailOptions, SMTPSentMessageInfo, SMTPTransportOptions, type Mail } from 'nodemailer';
 
+/**
+ * Dispatches transactional HTML emails (welcome, email verification, password reset) over SMTP.
+ * Automatically no-ops when `NODE_ENV` is `test`.
+ */
 @Injectable()
 export class MailerService {
 	private readonly logger = new Logger(MailerService.name);
@@ -30,16 +34,7 @@ export class MailerService {
 		this.transport = nodemailer.createTransport(this.transporter);
 	}
 
-	/**
-	 * Core method to send an email using the Resend service.
-	 * Does not send emails in the 'TEST' environment.
-	 *
-	 * @param {MailObjectEntity} mailObject - The email object containing to, subject, and html content.
-	 * @returns {Promise<void>}
-	 * @private
-	 */
 	private sendEmail({ to, subject, html }: MailObjectEntity): void {
-		// INFO: Not send email on test environment
 		if (this.nodeEnv === NodeEnv.TEST) {
 			return;
 		}
@@ -61,10 +56,7 @@ export class MailerService {
 	}
 
 	/**
-	 * Sends a welcome email to a newly created user.
-	 *
-	 * @param {User} createdUser - The newly registered user.
-	 * @returns {Promise<void>}
+	 * Sends a welcome email upon initial account creation.
 	 */
 	sendWelcomeEmail(createdUser: User): void {
 		this.sendEmail({
@@ -75,11 +67,7 @@ export class MailerService {
 	}
 
 	/**
-	 * Sends an email with a token to verify the user's email address.
-	 *
-	 * @param {User} createdUser - The user needing verification.
-	 * @param {string} emailVerificationToken - The verification token.
-	 * @returns {Promise<void>}
+	 * Sends a single-use verification link to confirm ownership of the user's email address.
 	 */
 	sendVerificationEmail(createdUser: User, emailVerificationToken: string): void {
 		this.sendEmail({
@@ -90,11 +78,7 @@ export class MailerService {
 	}
 
 	/**
-	 * Sends a password reset email to a user with a reset token.
-	 *
-	 * @param {User} user - The user requesting the password reset.
-	 * @param {string} resetPasswordToken - The password reset token.
-	 * @returns {Promise<void>}
+	 * Sends a single-use password reset link valid for 24 hours.
 	 */
 	sendResetPasswordEmail(user: User, resetPasswordToken: string): void {
 		this.sendEmail({

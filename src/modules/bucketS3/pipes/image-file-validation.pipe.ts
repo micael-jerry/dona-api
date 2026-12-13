@@ -7,6 +7,9 @@ export interface ImageValidationPipeOptions {
 	maxSizeBytes?: number;
 }
 
+/**
+ * NestJS parameter pipe that validates uploaded Multer files against binary image signatures and size limits.
+ */
 @Injectable()
 export class ImageFileValidationPipe implements PipeTransform<
 	Express.Multer.File | undefined,

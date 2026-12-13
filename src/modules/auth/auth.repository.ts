@@ -3,6 +3,9 @@ import { RefreshToken, User } from '../../../prisma/generated/client';
 import { UserCreateInput } from '../../../prisma/generated/models';
 import { DbService } from '../../db/db.service';
 
+/**
+ * Persistence gateway for authentication credentials, single-use JTI blacklists, and refresh token sessions.
+ */
 @Injectable()
 export class AuthRepository {
 	constructor(private readonly dbService: DbService) {}
@@ -37,11 +40,17 @@ export class AuthRepository {
 		});
 	}
 
+	/**
+	 * Checks whether a single-use or logged-out JTI has already been consumed.
+	 */
 	async isJtiConsumed(jti: string): Promise<boolean> {
 		const record = await this.dbService.usedToken.findUnique({ where: { jti } });
 		return record !== null;
 	}
 
+	/**
+	 * Persists a consumed JTI until its natural JWT expiration timestamp.
+	 */
 	async consumeJti(jti: string, expiresAt: Date): Promise<void> {
 		await this.dbService.usedToken.create({ data: { jti, expiresAt } });
 	}
@@ -86,7 +95,9 @@ export class AuthRepository {
 		});
 	}
 
-	// Atomically marks the consumed refresh token as revoked and inserts its rotated successor
+	/**
+	 * Atomically revokes the consumed refresh token and inserts its rotated replacement.
+	 */
 	async rotateRefreshToken(
 		oldTokenId: string,
 		userId: string,
@@ -109,7 +120,9 @@ export class AuthRepository {
 		});
 	}
 
-	// Purges expired UsedToken and expired RefreshToken rows to prevent unbounded table growth
+	/**
+	 * Purges expired `UsedToken` and `RefreshToken` rows to keep token tables bounded.
+	 */
 	async purgeExpiredTokens(now = new Date()): Promise<void> {
 		await Promise.all([
 			this.dbService.usedToken.deleteMany({

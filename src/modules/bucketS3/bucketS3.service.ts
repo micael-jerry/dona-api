@@ -6,6 +6,9 @@ import { extname } from 'node:path';
 import { FileUploadPayload } from './payload/file-upload.payload';
 import { validateAndDetectImage } from './utils/image-validator.util';
 
+/**
+ * Manages binary object uploads, replacements, and orphan cleanup against an S3-compatible bucket (Supabase / R2).
+ */
 @Injectable()
 export class BucketS3Service {
 	private readonly logger = new Logger(BucketS3Service.name);
@@ -30,14 +33,18 @@ export class BucketS3Service {
 		});
 	}
 
-	// Validates binary image headers, uploads to S3 under a canonical UUID filename, and returns its public URL
+	/**
+	 * Validates binary image signatures, uploads to S3 under a UUID key, and returns the public object URL.
+	 */
 	async uploadImage(file: FileUploadPayload, folder: string): Promise<string> {
 		const detected = validateAndDetectImage(file.buffer);
 
 		return this.putObjectToBucket(file.buffer, detected.mimeType, detected.extension, folder);
 	}
 
-	// Uploads a new validated image and deletes the previous object if it belonged to this S3 bucket
+	/**
+	 * Uploads a new validated image and removes the previous S3 object if it belonged to this managed bucket.
+	 */
 	async replaceImage(file: FileUploadPayload, folder: string, previousUrl?: string | null): Promise<string> {
 		const nextPublicUrl = await this.uploadImage(file, folder);
 		await this.deleteFileIfManaged(previousUrl);
@@ -45,14 +52,18 @@ export class BucketS3Service {
 		return nextPublicUrl;
 	}
 
-	// Generic file upload kept for non-image payloads (e.g. future GDPR JSON export archives)
+	/**
+	 * Uploads an arbitrary buffer payload (such as exported archives) and returns its public URL.
+	 */
 	async uploadFile(file: FileUploadPayload, folder = 'uploads'): Promise<string> {
 		const fileExtension = file.originalname ? extname(file.originalname).toLowerCase() : '';
 
 		return this.putObjectToBucket(file.buffer, file.mimetype, fileExtension, folder);
 	}
 
-	// Checks whether a stored URL points to an object hosted in our own S3 bucket
+	/**
+	 * Returns true only if `fileUrl` is a valid URL hosted inside this service's configured S3 bucket.
+	 */
 	isManagedUrl(fileUrl: string | null | undefined): boolean {
 		if (!fileUrl) {
 			return false;
@@ -69,7 +80,9 @@ export class BucketS3Service {
 		}
 	}
 
-	// Safely deletes an S3 file only if the URL belongs to this managed S3 bucket
+	/**
+	 * Deletes `fileUrl` from S3 only when it belongs to this managed bucket, ignoring external URLs.
+	 */
 	async deleteFileIfManaged(fileUrl: string | null | undefined): Promise<void> {
 		if (!fileUrl || !this.isManagedUrl(fileUrl)) {
 			return;
@@ -78,6 +91,9 @@ export class BucketS3Service {
 		await this.deleteFile(fileUrl);
 	}
 
+	/**
+	 * Deletes an object from S3 given its full public URL or relative object key.
+	 */
 	async deleteFile(fileUrlOrKey: string): Promise<void> {
 		const key: string = this.extractKeyFromUrlOrKey(fileUrlOrKey);
 		if (!key) {
@@ -97,6 +113,9 @@ export class BucketS3Service {
 		}
 	}
 
+	/**
+	 * Builds the public HTTP URL corresponding to an object key inside the bucket.
+	 */
 	getPublicUrl(key: string): string {
 		const sanitizedKey = key.replace(/^\/+/g, '');
 		const cleanEndpoint = this.endpoint.replace(/\/s3\/?$/, '').replace(/\/+$/, '');

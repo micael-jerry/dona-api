@@ -7,7 +7,10 @@ import { AUTH_TYPE_METADATA_KEY } from '../constants/auth-type-metadata-key.cons
 import { UserPayload } from '../payload/user.payload';
 import { AuthType } from '../types/auth.type';
 
-// Global guard registered via APP_GUARD that denies access by default unless @Auth() is declared
+/**
+ * Global authentication guard (`APP_GUARD`) enforcing a deny-by-default policy.
+ * Requires an explicit `@Auth()` policy on every endpoint and optionally hydrates `req.user` on `PUBLIC` routes.
+ */
 @Injectable()
 export class AppAuthGuard implements CanActivate {
 	constructor(
@@ -18,7 +21,6 @@ export class AppAuthGuard implements CanActivate {
 	async canActivate(context: ExecutionContext): Promise<boolean> {
 		const authType: AuthType | undefined = this.extractAuthType(context);
 
-		// Deny by default when a route or controller lacks an explicit @Auth() policy
 		if (!authType) {
 			throw new ForbiddenException('Access Denied');
 		}

@@ -2,12 +2,10 @@ import { BadRequestException } from '@nestjs/common';
 
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-export interface DetectedImageFormat {
-	mimeType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
-	extension: '.jpg' | 'png_placeholder' | '.png' | '.gif' | '.webp';
-}
-
-// Inspects binary magic-byte headers rather than trusting client-supplied MIME types or extensions
+/**
+ * Validates file size and inspects binary magic-byte signatures (PNG, JPEG, GIF, WEBP)
+ * so spoofed extensions or falsified MIME headers are rejected before touching S3 storage.
+ */
 export function validateAndDetectImage(
 	buffer: Buffer | undefined,
 	maxSizeBytes = MAX_IMAGE_SIZE_BYTES,

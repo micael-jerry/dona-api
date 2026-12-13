@@ -9,6 +9,9 @@ import { applySecurityHeaders, buildCorsOptions } from './common/security/http-s
 import { NodeEnv } from './config/app';
 import { SwaggerConfig } from './config/swagger';
 
+/**
+ * Registers the OpenAPI / Swagger UI at `/swagger` and raw specification at `/swagger/json`.
+ */
 function docBuilder(app: INestApplication, conf: SwaggerConfig) {
 	const documentObject = new DocumentBuilder()
 		.setTitle(conf.title)
@@ -25,6 +28,9 @@ function docBuilder(app: INestApplication, conf: SwaggerConfig) {
 	});
 }
 
+/**
+ * Bootstraps the NestJS HTTP server with security headers, strict CORS, validation, and exception filters.
+ */
 async function run() {
 	const app = await NestFactory.create<INestApplication>(AppModule);
 	const configService = app.get(ConfigService);

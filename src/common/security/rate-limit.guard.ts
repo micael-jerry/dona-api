@@ -15,6 +15,10 @@ const DEFAULT_RATE_LIMIT: RateLimitOptions = {
 	windowMs: 60_000,
 };
 
+/**
+ * Global fixed-window rate limiter keyed by client IP and route pattern.
+ * Emits standard `X-RateLimit-*` and `Retry-After` headers; bypassed automatically in `TEST` mode.
+ */
 @Injectable()
 export class RateLimitGuard implements CanActivate, OnModuleDestroy {
 	private readonly buckets = new Map<string, RateBucket>();

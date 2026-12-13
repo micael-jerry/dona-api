@@ -12,6 +12,10 @@ import { AccountRepository } from './account.repository';
 import { ChangePasswordRequest, DeleteAccountRequest, UpdateProfileRequest } from './dto/request';
 import { DeleteAccountResponse, RequestEmailVerificationResponse } from './dto/response';
 
+/**
+ * Manages authenticated user account operations: profile updates, S3 avatar management,
+ * email verification requests, password changes, and GDPR-safe account deletion.
+ */
 @Injectable()
 export class AccountService {
 	constructor(
@@ -23,10 +27,17 @@ export class AccountService {
 		private readonly bucketS3Service: BucketS3Service,
 	) {}
 
+	/**
+	 * Fetches the complete user record for the currently authenticated account.
+	 */
 	async getProfile(userId: string): Promise<User> {
 		return this.accountRepository.findById(userId);
 	}
 
+	/**
+	 * Updates name, pseudo, or email after verifying uniqueness; changing email resets verification status
+	 * and dispatches a fresh verification link.
+	 */
 	async updateProfile(userId: string, updateData: UpdateProfileRequest): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
 
@@ -61,7 +72,9 @@ export class AccountService {
 		return updatedUser;
 	}
 
-	// Uploads the validated avatar image to the S3 bucket, deletes any previous S3 avatar, and saves only the URL
+	/**
+	 * Uploads a validated avatar image to the S3 bucket, removes any prior S3 avatar, and persists the public URL.
+	 */
 	async updateAvatar(userId: string, file: Express.Multer.File): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
 		const avatarUrl = await this.bucketS3Service.replaceImage(file, 'avatars', currentUser.avatar);
@@ -69,7 +82,9 @@ export class AccountService {
 		return this.accountRepository.updateProfile(userId, { avatar: avatarUrl });
 	}
 
-	// Deletes a custom S3 avatar if present and resets the user avatar to their default generated URL
+	/**
+	 * Removes the user's custom S3 avatar and restores their generated placeholder avatar URL.
+	 */
 	async deleteAvatar(userId: string): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
 		await this.bucketS3Service.deleteFileIfManaged(currentUser.avatar);
@@ -78,6 +93,9 @@ export class AccountService {
 		return this.accountRepository.updateProfile(userId, { avatar: defaultAvatar });
 	}
 
+	/**
+	 * Re-sends an email verification link if the account email has not yet been confirmed.
+	 */
 	async requestEmailVerification(userId: string): Promise<RequestEmailVerificationResponse> {
 		const user: User = await this.accountRepository.findById(userId);
 
@@ -94,6 +112,9 @@ export class AccountService {
 		};
 	}
 
+	/**
+	 * Verifies the current password, stores the new bcrypt hash, and revokes all active refresh sessions.
+	 */
 	async changePassword(userId: string, { currentPassword, newPassword }: ChangePasswordRequest): Promise<User> {
 		const user: User = await this.accountRepository.findById(userId);
 
@@ -114,7 +135,9 @@ export class AccountService {
 		return updatedUser;
 	}
 
-	// Deletes the user record and their S3 avatar while preserving reported road events as anonymized (SetNull)
+	/**
+	 * Permanently removes the user account and S3 avatar while keeping reported road events anonymized (`userId = null`).
+	 */
 	async deleteAccount(userId: string, dto?: DeleteAccountRequest): Promise<DeleteAccountResponse> {
 		const user: User = await this.accountRepository.findById(userId);
 

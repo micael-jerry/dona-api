@@ -9,6 +9,10 @@ interface MappedPrismaError {
 	message: string;
 }
 
+/**
+ * Translates known Prisma ORM errors (not found, unique violation, foreign key) into standardized HTTP responses
+ * without leaking internal SQL details to API consumers.
+ */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
 	private readonly logger = new Logger(PrismaExceptionFilter.name);

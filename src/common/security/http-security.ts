@@ -3,7 +3,9 @@ import { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.int
 import { NextFunction, Request, Response } from 'express';
 import { NodeEnv } from '../../config/app';
 
-// Applies standard OWASP HTTP response headers and hides server fingerprint headers
+/**
+ * Attaches baseline OWASP HTTP security headers and disables server fingerprinting (`x-powered-by`).
+ */
 export function applySecurityHeaders(app: INestApplication, env: NodeEnv): void {
 	const expressInstance = app.getHttpAdapter().getInstance() as { disable?: (setting: string) => void };
 	if (typeof expressInstance.disable === 'function') {
@@ -26,7 +28,10 @@ export function applySecurityHeaders(app: INestApplication, env: NodeEnv): void 
 	});
 }
 
-// Builds strict origin whitelist CORS configuration rather than wildcard '*'
+/**
+ * Builds an origin-whitelisted CORS policy from `UI_URL` and optional comma-separated `CORS_ORIGINS`.
+ * Non-browser clients (mobile apps, server-to-server) without an `Origin` header are permitted.
+ */
 export function buildCorsOptions(env: NodeEnv, uiUrl: string, extraOriginsRaw?: string): CorsOptions {
 	const allowedOrigins = new Set<string>([uiUrl.replace(/\/+$/, '')]);
 
@@ -41,7 +46,6 @@ export function buildCorsOptions(env: NodeEnv, uiUrl: string, extraOriginsRaw?: 
 
 	return {
 		origin: (origin, callback) => {
-			// Allow server-to-server, mobile native apps, or curl requests with no browser Origin header
 			if (!origin) {
 				callback(null, true);
 				return;

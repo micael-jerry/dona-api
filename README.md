@@ -1,193 +1,162 @@
-> *This project has been created as part of the 42 curriculum by \<login1\>[, \<login2\>[, \<login3\>[...]]].*
+# Dona API — Community Road Hazard & Traffic Signaling Platform
 
-# 🚦 Dona — Road Event Signaling Platform
-
-> A real-time, community-driven road event signaling application — think Waze-style crowdsourced alerts with live reactions, comments, and location-based chat channels.
+**Dona API** is the backend service powering **Dona**, a collaborative road-safety and real-time traffic signaling platform for Web and Mobile clients. Commuters report geolocated road incidents (accidents, traffic jams, police checkpoints, hazards, road closures), attach verified photo evidence, and collectively validate or resolve active alerts through a dynamic veracity engine.
 
 ---
 
-## Description
+## Architecture at a Glance
 
-**Dona** is a collaborative web platform where users can signal various types of road events (accidents, traffic jams, police controls, obstacles, etc.) on an interactive map. Each reported event accumulates community signals to validate its credibility. Users can react instantly, leave comments, and join a live geo-located chat channel specific to each incident point.
-
-### Key Features
-- 📍 **Event Signaling** — Report predefined road event types at your location
-- 📊 **Signal Count & Credibility** — See how many users confirmed the same event
-- ⚡ **Instant Reactions** — React to events with quick responses (✅ still there / ❌ resolved)
-- 💬 **Event Comments** — Leave context-rich comments on any event
-- 🗨️ **Location Chat** — Each event point has a real-time discussion channel (WebSocket)
-- 🔐 **Secure Auth** — JWT-based authentication with email/password
-- 🌍 **Interactive Map** — Live map with clustered event markers
+![Dona API — System & Component Architecture](./docs/diagrams/system-architecture.svg)
 
 ---
 
-## Team Information
+## Core Capabilities
 
-| Member | Role(s) | Responsibilities |
-|--------|---------|-----------------|
-| TBD | Product Owner + Developer | Product vision, backlog, feature validation |
-| TBD | Project Manager + Developer | Sprint planning, task tracking, blockers |
-| TBD | Tech Lead + Developer | Architecture decisions, code reviews |
-| TBD | Developer | Feature implementation |
-| TBD | Developer | Feature implementation |
-
----
-
-## Project Management
-
-- **Task tracking**: Trello (backend) / GitHub Issues
-- **Meetings**: Weekly sync + async on Discord
-- **Communication**: Discord
-- **Git workflow**: Feature branches + PR reviews (min. 1 reviewer)
+- **Geolocated Incident Signaling**: Report road events with GPS coordinates, severity levels (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), category-driven Time-To-Live (TTL) windows, and photo evidence.
+- **Spatial Map Querying**: Filter active incidents by map viewport bounding box (`minLat`, `maxLat`, `minLng`, `maxLng`) or Haversine proximity radius (`lat`, `lng`, `radiusKm`), personalized automatically when an authenticated Bearer token is supplied.
+- **Community Veracity & Lifecycle Engine**:
+  - **Confirm ("Still there")**: Boosts veracity score and extends the event's expiration window.
+  - **Resolve ("No longer there")**: Penalizes stale reports and transitions events automatically through `ACTIVE → RESOLVING → EXPIRED`.
+  - **Contributor Reputation**: Aggregates author activity and community validations on every reported incident.
+- **Hardened Authentication & Session Management**:
+  - Local email/password authentication (`bcrypt`) and **Google OAuth 2.0** (using a 60-second single-use authorization exchange code rather than exposing JWTs in redirect URLs).
+  - Purpose-isolated JWTs (`access`, `verify-email`, `reset-password`, `oauth-exchange`) backed by a `UsedToken` (`jti`) single-use/revocation ledger.
+  - Multi-device **SHA-256 opaque Refresh Token rotation** with automatic replay/theft detection and full session revocation on logout or password change.
+- **Deny-by-Default Security Pipeline**: Global `RateLimitGuard`, `AppAuthGuard`, and `RolesGuard` (`USER`, `ADMIN`), OWASP HTTP security headers, strict origin-whitelisted CORS, and uniform `HttpExceptionResponse` error envelopes.
+- **Managed S3 Media Storage**: Binary magic-byte image verification (`PNG`, `JPEG`, `WEBP`, `GIF`, max `5 MB`) uploaded to S3-compatible object storage (Supabase Storage / Cloudflare R2), storing only public URLs in PostgreSQL with automatic S3 cleanup on replacement or deletion.
+- **GDPR-Safe Account Deletion**: Purges personal credentials, sessions, settings, and S3 avatars while preserving active road-safety reports anonymized (`Deleted User`).
 
 ---
 
-## Technical Stack
+## Tech Stack
 
-| Layer | Technology | Reason |
-|-------|-----------|--------|
-| **Backend** | NestJS (Node.js) | Structured, scalable, TypeScript-first |
-| **API Docs** | Swagger / OpenAPI | Auto-generated, used to generate frontend client |
-| **ORM** | Prisma | Type-safe queries, easy migrations, great DX |
-| **Database** | PostgreSQL | Relational, reliable, open-source |
-| **Auth** | JWT (access + refresh tokens) | Stateless, scalable |
-| **Real-time** | WebSockets (Socket.io via NestJS) | Event updates + location chat |
-| **Frontend** | Next.js (React) | SSR, routing, ecosystem |
-| **HTTP Client** | Axios + Swagger-generated client | Type-safe API consumption |
-| **Containerization** | Docker + docker-compose | Single-command deployment |
+| Layer | Technology |
+| :--- | :--- |
+| **Runtime & Framework** | Node.js `>= 24.14` · NestJS `11` · TypeScript `5.7` |
+| **Database & ORM** | PostgreSQL · Prisma `7.8` (`@prisma/adapter-pg`) |
+| **Authentication** | `@nestjs/jwt` · Passport (`passport-local`, `passport-google-oauth20`) · `bcrypt` |
+| **Object Storage** | AWS SDK v3 (`@aws-sdk/client-s3`) — Supabase Storage / Cloudflare R2 compatible |
+| **Transactional Email** | Nodemailer (SMTP HTML templates) |
+| **API Specification** | OpenAPI 3 / Swagger UI (`/swagger` & `/swagger/json`) |
+| **Quality & Testing** | Jest `30` · Supertest · ESLint `9` · Prettier · Husky + Commitlint · GitHub Actions CI |
 
 ---
 
-## Database Schema
+## Documentation Hub
 
-> See [DATABASE.md](./docs/DATABASE.md) for full ERD and field details.
+Detailed engineering and architectural documentation (with rendered PlantUML diagrams) lives under [`docs/`](./docs/):
 
-**Core tables:**
-- `users` — id, email, password_hash, username, avatar, role, created_at
-- `events` — id, type, latitude, longitude, description, created_by, created_at, expires_at
-- `event_signals` — id, event_id, user_id, created_at *(confirmation votes)*
-- `event_reactions` — id, event_id, user_id, type (STILL_THERE | RESOLVED), created_at
-- `event_comments` — id, event_id, user_id, content, created_at
-- `chat_messages` — id, event_id, user_id, content, created_at *(location channel)*
-- `notifications` — id, user_id, type, payload, read, created_at
-
----
-
-## Features List
-
-| Feature | Description | Owner |
-|---------|-------------|-------|
-| User signup/login | JWT auth with email+password | TBD |
-| User profile | View/edit profile, avatar upload | TBD |
-| Event creation | Signal a road event at geolocation | TBD |
-| Event map | Interactive real-time event map | TBD |
-| Signal confirmation | Vote to confirm an event | TBD |
-| Event reactions | Quick STILL_THERE / RESOLVED reactions | TBD |
-| Event comments | Threaded comments on events | TBD |
-| Location chat | Real-time WebSocket chat per event point | TBD |
-| Notifications | In-app notifications for interactions | TBD |
-| Public API | Secured API key access + rate limiting | TBD |
+| Document | Contents |
+| :--- | :--- |
+| **[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)** | System architecture, request pipeline, UML class diagram, directory layout, background workers. |
+| **[`docs/DATABASE.md`](./docs/DATABASE.md)** | Complete PostgreSQL ERD, enums, column dictionary, indexes, and foreign-key policies. |
+| **[`docs/FLOWS.md`](./docs/FLOWS.md)** | Sequence diagrams for auth/refresh rotation, Google OAuth code exchange, S3 uploads, and event lifecycle. |
+| **[`docs/API_GUIDE.md`](./docs/API_GUIDE.md)** | Access policies (`@Auth`), rate-limit headers, error format, endpoint catalog, and spatial query examples. |
+| **[`docs/ARCHITECTURE_AND_ROADMAP.md`](./docs/ARCHITECTURE_AND_ROADMAP.md)** | Target evolutionary roadmap (PostGIS/H3, WebSockets, Mobile Driving Mode & Speedometer, Hazard Routing). |
 
 ---
 
-## Modules
+## Getting Started
 
-> **Target: 14+ points minimum** | Major = 2pts | Minor = 1pt
+### 1. Prerequisites
 
-| # | Module | Type | Points | Status |
-|---|--------|------|--------|--------|
-| 1 | **Web — Use frameworks (frontend + backend)** | Major | 2 | [ ] |
-| 2 | **Web — Real-time features (WebSockets)** | Major | 2 | [ ] |
-| 3 | **Web — User Interaction** (chat + profile + friends) | Major | 2 | [ ] |
-| 4 | **Web — Public API** (secured key, rate limiting, 5+ endpoints, docs) | Major | 2 | [ ] |
-| 5 | **Web — ORM** (Prisma) | Minor | 1 | [ ] |
-| 6 | **Web — Notification system** | Minor | 1 | [ ] |
-| 7 | **User Management — Standard auth + profile** | Major | 2 | [ ] |
-| 8 | **User Management — 2FA** | Minor | 1 | [ ] |
-| 9 | **Devops — Health check & status page** | Minor | 1 | [ ] |
-| | **TOTAL** | | **14** | |
+- **Node.js** `>= 24.14.0`
+- **pnpm** `>= 11.x`
+- **PostgreSQL** `15+` instance
+- **S3-compatible bucket** (Supabase Storage, Cloudflare R2, or local MinIO)
+- **SMTP credentials** (e.g. Gmail App Password, Brevo, Resend, or local Mailpit)
 
-*Bonus potential: SSR (Next.js - 1pt), Advanced search (1pt), File upload (1pt), Multiple languages (1pt)*
-
----
-
-## Individual Contributions
-
-> To be filled as work progresses.
-
-| Member | Features / Modules | Challenges |
-|--------|-------------------|------------|
-| TBD | - | - |
-
----
-
-## Instructions
-
-### Prerequisites
-
-- Node.js >= 24.14.0
-- pnpm >= 11.x
-- Docker + docker-compose
-- PostgreSQL (or via Docker)
-
-### Environment Setup
+### 2. Installation
 
 ```bash
-cp .env.example .env
-# Edit .env with your values
-```
-
-### Run with Docker (recommended)
-
-```bash
-docker-compose up --build
-```
-
-### Run locally (development)
-
-```bash
-# Backend
 pnpm install
+cp .env.template .env
+```
+
+### 3. Environment Variables
+
+All environment variables are validated at startup against [`src/config/env.schema.ts`](./src/config/env.schema.ts):
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :---: | :--- |
+| `NODE_ENV` | Yes | — | Runtime environment (`dev`, `prod`, `test`). |
+| `PORT` | Yes | — | HTTP listening port (e.g. `3000` or `8080`). |
+| `UI_URL` | Yes | — | Frontend base URL used for CORS whitelist and email/OAuth links. |
+| `CORS_ORIGINS` | No | `""` | Optional comma-separated list of additional allowed CORS origins. |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string. |
+| `JWT_SECRET_KEY` | Yes | — | Secret key used to sign access and single-use action JWTs. |
+| `JWT_EXPIRES_IN` | Yes | — | Access JWT lifetime (recommended: `15m`). |
+| `JWT_REFRESH_EXPIRES_DAYS` | No | `30` | Opaque refresh token session lifetime in days (`1–90`). |
+| `GOOGLE_CLIENT_ID` | Yes | — | Google OAuth 2.0 client ID. |
+| `GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth 2.0 client secret. |
+| `GOOGLE_REDIRECT_URI` | Yes | — | Google OAuth callback URL (`http://localhost:3000/auth/google/redirect`). |
+| `S3_REGION` | Yes | — | S3 bucket region. |
+| `S3_ENDPOINT` | Yes | — | S3-compatible API endpoint URL. |
+| `S3_ACCESS_KEY_ID` | Yes | — | S3 access key ID. |
+| `S3_SECRET_ACCESS_KEY` | Yes | — | S3 secret access key. |
+| `S3_BUCKET_NAME` | No | `dona` | Target S3 bucket name for `avatars/` and `events/` objects. |
+| `SMTP_HOST` | Yes | — | SMTP server hostname. |
+| `SMTP_PORT` | Yes | — | SMTP server port (e.g. `587`). |
+| `SMTP_AUTH_USER` | Yes | — | SMTP authentication username. |
+| `SMTP_AUTH_PASS` | Yes | — | SMTP authentication password. |
+
+### 4. Database Migrations & Seed
+
+```bash
+# Generate Prisma Client
+pnpm exec prisma generate
+
+# Apply database migrations
+pnpm exec prisma migrate deploy
+
+# Seed default event categories and sample accounts
+pnpm run seed
+```
+
+### 5. Running the Server
+
+```bash
+# Development mode (hot reload)
 pnpm run start:dev
 
-# API Docs available at:
-# http://localhost:3000/swagger
+# Production build & execution
+pnpm run build
+pnpm run start:prod
 ```
 
-### Environment Variables
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@localhost:5432/dona` |
-| `JWT_SECRET` | JWT signing secret | `your-super-secret` |
-| `JWT_REFRESH_SECRET` | Refresh token secret | `your-refresh-secret` |
-| `APP_PORT` | API port | `3000` |
-| `API_KEY` | Public API key | `sk_live_...` |
+Once running, open **`http://localhost:<PORT>/swagger`** to explore and test endpoints interactively, or fetch **`http://localhost:<PORT>/swagger/json`** to generate typed frontend/mobile API clients.
 
 ---
 
-## Resources
+## Testing & Code Quality
 
-- [NestJS Documentation](https://docs.nestjs.com)
-- [Prisma Documentation](https://www.prisma.io/docs)
-- [Next.js Documentation](https://nextjs.org/docs)
-- [Socket.io Documentation](https://socket.io/docs)
-- [JWT Introduction](https://jwt.io/introduction)
-- [OpenAPI / Swagger](https://swagger.io/docs/)
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
+```bash
+# Fast isolated unit tests (services, guards, utilities, filters, mappers)
+pnpm test
 
-### AI Usage
-AI (Claude / Antigravity IDE) was used for:
-- Generating the initial project README structure and checklists
-- Suggesting database schema design patterns
-- Code review suggestions and best practices guidance
-- Documentation drafts (reviewed and adapted by team members)
+# Test coverage report
+pnpm run test:cov
+
+# End-to-end integration tests (resets & seeds test database, runs sequentially)
+pnpm run test:e2e
+
+# ESLint static analysis & Prettier formatting check
+pnpm run lint
+pnpm run format:check
+```
+
+### Regenerating Architecture Diagrams
+
+If you update any PlantUML source file in [`docs/diagrams/src/`](./docs/diagrams/src/), re-render the embedded SVG diagrams with:
+
+```bash
+node docs/diagrams/render-diagrams.mjs
+```
 
 ---
 
-## See Also
+## Project Conventions
 
-- [CHECKLIST.md](./CHECKLIST.md) — Line-by-line subject compliance checklist
-- [BACKEND_TODO.md](./BACKEND_TODO.md) — Backend implementation tasks with Trello estimates
-- [docs/DATABASE.md](./docs/DATABASE.md) — Full ERD and database schema details
-
+- **Conventional Commits**: Enforced automatically via Husky and Commitlint (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `build:`, `chore:`).
+- **Controller Decorator Order**: OpenAPI/Swagger decorators first (`@ApiOperation`, `@ApiBearerAuth`, `@ApiResponse`, `@ApiCommonHttpErrorDecorator`), followed by access/pipeline decorators (`@RateLimit`, `@Auth`, `@UseGuards`, `@UseInterceptors`, `@HttpCode`), and finally the HTTP verb decorator (`@Get`, `@Post`, `@Patch`, `@Delete`).
+- **Strict DTO Mapping**: Repositories return typed Prisma models; Controllers always map entities through dedicated `Mapper` classes (`UserMapper`, `EventMapper`, `UserSettingsMapper`) into explicit response DTOs.

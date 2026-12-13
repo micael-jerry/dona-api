@@ -1,0 +1,148 @@
+@startuml module-classes
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Inter, Helvetica, Arial, sans-serif"
+skinparam defaultFontSize 11
+skinparam roundCorner 6
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam ClassBorderColor #64748B
+skinparam ClassBackgroundColor #F8FAFC
+skinparam PackageBorderColor #CBD5E1
+skinparam ArrowColor #475569
+
+title Dona API — Core Domain & Infrastructure Class Diagram
+
+package "Common & Security" {
+  class RateLimitGuard {
+    +canActivate(ctx: ExecutionContext): boolean
+  }
+  class HttpExceptionFilter {
+    +catch(ex: HttpException, host: ArgumentsHost): void
+  }
+  class PrismaExceptionFilter {
+    +catch(ex: PrismaClientKnownRequestError, host: ArgumentsHost): void
+  }
+  class HashingService {
+    +hash(plainText: string): Promise<string>
+    +compare(plainText: string, hash: string): Promise<boolean>
+  }
+}
+
+package "Storage (BucketS3Module)" {
+  class BucketS3Service {
+    +endpoint: string
+    +uploadImage(file: FileUploadPayload, folder: string): Promise<string>
+    +replaceImage(file: FileUploadPayload, folder: string, previousUrl?: string): Promise<string>
+    +isManagedUrl(fileUrl?: string): boolean
+    +deleteFileIfManaged(fileUrl?: string): Promise<void>
+  }
+  class ImageFileValidationPipe {
+    +transform(file?: Express.Multer.File): Express.Multer.File | undefined
+  }
+}
+
+package "AuthModule" {
+  class AppAuthGuard {
+    +canActivate(ctx: ExecutionContext): Promise<boolean>
+  }
+  class RolesGuard {
+    +canActivate(ctx: ExecutionContext): boolean
+  }
+  class AuthUtil {
+    +genAuthToken(user: UserPayload): Promise<string>
+    +verifyAccessToken(token: string): Promise<UserPayload>
+    +revokeAccessToken(payload: UserPayload): Promise<void>
+    +genSpecialToken(user, purpose: SpecialTokenPurpose, expiresIn): Promise<string>
+    +verifyAndConsumeSpecialToken(token: string, expectedPurpose: SpecialTokenPurpose): Promise<SpecialPayload>
+    +generateOpaqueRefreshToken(): { rawToken, tokenHash }
+  }
+  class AuthService {
+    +signup(dto: SignupRequest): Promise<User>
+    +login(payload: UserPayload): Promise<{ token, refreshToken, user }>
+    +refreshSession(rawToken: string): Promise<{ token, refreshToken, user }>
+    +logout(user: UserPayload, refreshToken?: string): Promise<LogoutResponse>
+    +logoutAll(user: UserPayload): Promise<LogoutResponse>
+    +verifyEmail(token: string): Promise<User>
+    +resetPassword(dto: ResetPasswordRequest): Promise<User>
+    +exchangeOAuthCode(code: string): Promise<{ token, refreshToken, user }>
+  }
+  class AuthRepository {
+    +isJtiConsumed(jti: string): Promise<boolean>
+    +consumeJti(jti: string, expiresAt: Date): Promise<void>
+    +createRefreshToken(userId: string, hash: string, exp: Date): Promise<RefreshToken>
+    +rotateRefreshToken(oldId: string, userId: string, hash: string, exp: Date): Promise<RefreshToken>
+    +revokeAllUserRefreshTokens(userId: string): Promise<void>
+  }
+}
+
+package "AccountModule & UserSettingsModule" {
+  class AccountService {
+    +getProfile(userId: string): Promise<User>
+    +updateProfile(userId: string, dto: UpdateProfileRequest): Promise<User>
+    +updateAvatar(userId: string, file: Express.Multer.File): Promise<User>
+    +deleteAvatar(userId: string): Promise<User>
+    +changePassword(userId: string, dto: ChangePasswordRequest): Promise<User>
+    +deleteAccount(userId: string, dto?: DeleteAccountRequest): Promise<DeleteAccountResponse>
+  }
+  class AccountRepository
+  class UserSettingsService {
+    +getUserSettings(userId: string): Promise<UserSettings>
+    +updateUserSettings(userId: string, dto: UpdateUserSettingsRequest): Promise<UserSettings>
+  }
+  class UserMapper {
+    +{static} toDto(entity: User): UserResponse
+    +{static} toPayload(entity: User): UserPayload
+  }
+}
+
+package "EventModule" {
+  class EventController
+  class EventService {
+    +findCategories(): Promise<EventCategoryResponseDto[]>
+    +create(userId: string, dto: CreateEventRequest, image?: File): Promise<DonaEventResponseDto>
+    +confirmEvent(userId: string, eventId: string): Promise<DonaEventResponseDto>
+    +resolveEvent(userId: string, eventId: string): Promise<DonaEventResponseDto>
+    +findAllPersonalized(userId: string | null, query: GetEventsQueryDto): Promise<DonaEventResponseDto[]>
+    +findOnePersonalized(id: string, userId: string | null): Promise<DonaEventResponseDto>
+    +update(userId: string, id: string, dto: UpdateEventRequest, role?: UserRole, image?: File): Promise<DonaEventResponseDto>
+    +updateImage(userId: string, id: string, file: File, role?: UserRole): Promise<DonaEventResponseDto>
+    +removeImage(userId: string, id: string, role?: UserRole): Promise<DonaEventResponseDto>
+    +remove(userId: string, id: string, role?: UserRole): Promise<DeleteEventResponse>
+  }
+  class EventRepository {
+    +createWithConfirmation(data: EventUncheckedCreateInput): Promise<Event>
+    +findAllWithDetails(userId, where, take, skip): Promise<EventWithDetails[]>
+    +findOneWithDetails(id, userId): Promise<EventWithDetails | null>
+    +expireStaleEvents(now?: Date): Promise<number>
+  }
+  class EventMapper {
+    +{static} toDto(event: EventWithDetails, currentUserId: string | null): DonaEventResponseDto
+  }
+}
+
+class DbService
+
+AppAuthGuard --> AuthUtil
+AuthUtil --> AuthRepository
+AuthService --> AuthUtil
+AuthService --> AuthRepository
+AuthService --> HashingService
+AuthService ..> UserMapper
+
+AccountService --> AccountRepository
+AccountService --> BucketS3Service
+AccountService --> HashingService
+AccountService --> AuthService
+
+EventController --> EventService
+EventController ..> ImageFileValidationPipe
+EventService --> EventRepository
+EventService --> BucketS3Service
+EventService ..> EventMapper
+
+AuthRepository --> DbService
+AccountRepository --> DbService
+EventRepository --> DbService
+
+@enduml

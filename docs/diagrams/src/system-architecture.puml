@@ -1,0 +1,98 @@
+@startuml system-architecture
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Inter, Helvetica, Arial, sans-serif"
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ArrowColor #475569
+skinparam PackageBorderColor #CBD5E1
+skinparam ComponentBorderColor #64748B
+skinparam ComponentBackgroundColor #F8FAFC
+
+title Dona API — System & Component Architecture
+
+package "Clients" #EFF6FF {
+  [Web Client (Next.js / Browser)] as WebClient
+  [Mobile App (iOS / Android)] as MobileClient
+  [OpenAPI / Swagger UI (/swagger)] as SwaggerUI
+}
+
+package "Dona API (NestJS 11 Modular Monolith)" #F8FAFC {
+
+  package "HTTP Security & Request Pipeline" #FEF3C7 {
+    [OWASP Security Headers & Strict CORS] as HttpSec
+    [RateLimitGuard (APP_GUARD)] as RateGuard
+    [AppAuthGuard (APP_GUARD - Deny by Default)] as AuthGuard
+    [RolesGuard (APP_GUARD - RBAC)] as RoleGuard
+    [ValidationPipe & ImageFileValidationPipe] as Pipes
+    [HttpExceptionFilter & PrismaExceptionFilter] as Filters
+  }
+
+  package "Feature & Domain Modules" #ECFDF5 {
+    [AuthModule\n(Local, Google OAuth, Refresh, JTI)] as AuthMod
+    [AccountModule\n(Profile, Password, Avatar, GDPR Delete)] as AccountMod
+    [UserSettingsModule\n(Theme, Language)] as SettingsMod
+    [EventModule\n(Spatial Map, TTL, Confirm, Resolve)] as EventMod
+    [UserModule\n(User Lookup & Safe Mapping)] as UserMod
+    [HealthModule\n(/ping Liveness Probe)] as HealthMod
+  }
+
+  package "Shared Infrastructure Modules" #F3E8FF {
+    [DbModule / DbService\n(Prisma 7 + pg Adapter)] as DbMod
+    [BucketS3Module / BucketS3Service\n(Magic-Byte Validation & S3 Lifecycle)] as S3Mod
+    [MailerModule / MailerService\n(Transactional HTML SMTP)] as MailMod
+    [HashingModule / HashingService\n(Bcrypt Salted Hashing)] as HashMod
+  }
+}
+
+package "External Infrastructure" #F1F5F9 {
+  database "PostgreSQL\n(Users, Sessions, Events)" as Postgres #DBEAFE
+  storage "S3 Object Storage\n(Supabase S3 / R2 Bucket)" as S3Bucket #E0E7FF
+  cloud "Google OAuth 2.0" as GoogleOAuth #FCE7F3
+  cloud "SMTP Mail Server" as SmtpServer #FEF9C3
+}
+
+WebClient --> HttpSec : HTTPS REST / Multipart
+MobileClient --> HttpSec : HTTPS REST / Multipart
+SwaggerUI --> HttpSec : OpenAPI Spec
+
+HttpSec --> RateGuard
+RateGuard --> AuthGuard
+AuthGuard --> RoleGuard
+RoleGuard --> Pipes
+Pipes --> AuthMod
+Pipes --> AccountMod
+Pipes --> SettingsMod
+Pipes --> EventMod
+Pipes --> HealthMod
+
+AuthMod ..> Filters
+AccountMod ..> Filters
+EventMod ..> Filters
+
+AuthMod --> UserMod
+AuthMod --> HashMod
+AuthMod --> MailMod
+AuthMod --> DbMod
+AuthMod --> GoogleOAuth : OAuth2 Code Flow
+
+AccountMod --> AuthMod : Revoke Sessions
+AccountMod --> HashMod
+AccountMod --> MailMod
+AccountMod --> S3Mod : Upload / Delete Avatars
+AccountMod --> DbMod
+
+SettingsMod --> DbMod
+
+EventMod --> S3Mod : Upload / Replace / Delete Photos
+EventMod --> DbMod
+
+UserMod --> DbMod
+
+DbMod --> Postgres : TCP / TLS Pool
+S3Mod --> S3Bucket : AWS S3 SDK v3
+MailMod --> SmtpServer : Nodemailer TLS
+
+@enduml

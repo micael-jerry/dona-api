@@ -1,0 +1,194 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import 'multer';
+import { EventSeverity, EventStatus } from '../../../prisma/generated/enums';
+import { NodeEnv } from '../../config/app';
+import { BucketS3Service } from '../bucketS3/bucketS3.service';
+import { EventRepository, EventWithDetails } from './event.repository';
+import { EventService } from './event.service';
+
+const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)', () => {
+	let service: EventService;
+	let repo: jest.Mocked<EventRepository>;
+	let bucketS3: jest.Mocked<Pick<BucketS3Service, 'uploadImage' | 'replaceImage' | 'deleteFileIfManaged'>>;
+
+	const makeDetailedEvent = (overrides: Partial<EventWithDetails> = {}): EventWithDetails => ({
+		id: 'evt_100',
+		userId: 'user_alice',
+		eventCategoryId: 'cat_accident_01',
+		severity: EventSeverity.MEDIUM,
+		status: EventStatus.ACTIVE,
+		latitude: -18.8792,
+		longitude: 47.5079,
+		title: 'Road Collision',
+		description: 'Minor collision',
+		address: 'Station Ave',
+		imageUrl: 'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
+		expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		user: {
+			id: 'user_alice',
+			name: 'Alice',
+			pseudo: 'alice42',
+			avatar: null,
+			_count: { userConfirmEvents: 1, userResolveEvents: 0, events: 1 },
+		},
+		eventCategory: {
+			id: 'cat_accident_01',
+			value: 'accident',
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		},
+		_count: { confirmations: 1, resolutions: 0 },
+		confirmations: [{ id: 'c1' }],
+		resolutions: [],
+		...overrides,
+	});
+
+	beforeEach(() => {
+		repo = {
+			findCategoryById: jest.fn().mockResolvedValue({
+				id: 'cat_accident_01',
+				value: 'accident',
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			}),
+			findAllCategories: jest.fn().mockResolvedValue([]),
+			createWithConfirmation: jest.fn().mockResolvedValue({ id: 'evt_100' }),
+			findById: jest.fn().mockResolvedValue(makeDetailedEvent()),
+			findConfirmation: jest.fn().mockResolvedValue(null),
+			createConfirmation: jest.fn().mockResolvedValue({ id: 'c2' }),
+			findResolution: jest.fn().mockResolvedValue(null),
+			createResolution: jest.fn().mockResolvedValue({ id: 'r1' }),
+			update: jest.fn().mockResolvedValue(makeDetailedEvent()),
+			delete: jest.fn().mockResolvedValue(makeDetailedEvent()),
+			findAllWithDetails: jest.fn().mockResolvedValue([makeDetailedEvent()]),
+			findOneWithDetails: jest.fn().mockResolvedValue(makeDetailedEvent()),
+			expireStaleEvents: jest.fn().mockResolvedValue(0),
+		} as unknown as jest.Mocked<EventRepository>;
+
+		bucketS3 = {
+			uploadImage: jest
+				.fn()
+				.mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/dona/events/uploaded.png'),
+			replaceImage: jest
+				.fn()
+				.mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png'),
+			deleteFileIfManaged: jest.fn().mockResolvedValue(undefined),
+		};
+
+		const configService = {
+			get: jest.fn().mockReturnValue(NodeEnv.TEST),
+		} as unknown as ConfigService;
+
+		service = new EventService(repo, bucketS3 as unknown as BucketS3Service, configService);
+	});
+
+	it('uploads an attached photo to S3 on create, computes default expiresAt, and cleans up S3 if DB fails', async () => {
+		const fakeFile = {
+			buffer: VALID_PNG,
+			mimetype: 'image/png',
+			originalname: 'crash.png',
+		} as Express.Multer.File;
+
+		await service.create(
+			'user_alice',
+			{
+				eventCategoryId: 'cat_accident_01',
+				title: 'Crash',
+				description: 'Two cars',
+				address: 'Main Rd',
+				latitude: -18.8792,
+				longitude: 47.5079,
+			},
+			fakeFile,
+		);
+
+		expect(bucketS3.uploadImage.mock.calls[0]).toEqual([fakeFile, 'events']);
+		const createdArg = repo.createWithConfirmation.mock.calls[0]?.[0];
+		expect(createdArg?.imageUrl).toBe('https://proj.supabase.co/storage/v1/object/public/dona/events/uploaded.png');
+		expect(createdArg?.expiresAt).toBeInstanceOf(Date);
+
+		// Simulate DB failure on create -> must rollback uploaded S3 file
+		repo.createWithConfirmation.mockRejectedValueOnce(new Error('DB write error'));
+		await expect(
+			service.create(
+				'user_alice',
+				{
+					eventCategoryId: 'cat_accident_01',
+					title: 'Crash',
+					description: 'Two cars',
+					address: 'Main Rd',
+					latitude: -18.8792,
+					longitude: 47.5079,
+				},
+				fakeFile,
+			),
+		).rejects.toThrow('DB write error');
+
+		expect(bucketS3.deleteFileIfManaged.mock.calls).toContainEqual([
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/uploaded.png',
+		]);
+	});
+
+	it('records user resolution vote, transitions status to RESOLVING, and rejects duplicate resolution', async () => {
+		repo.findOneWithDetails
+			.mockResolvedValueOnce(makeDetailedEvent({ status: EventStatus.ACTIVE }))
+			.mockResolvedValueOnce(
+				makeDetailedEvent({
+					status: EventStatus.RESOLVING,
+					_count: { confirmations: 1, resolutions: 1 },
+					resolutions: [{ id: 'r1' }],
+				}),
+			);
+
+		const resolvedDto = await service.resolveEvent('user_bob', 'evt_100');
+
+		expect(repo.createResolution.mock.calls[0]).toEqual(['user_bob', 'evt_100']);
+		expect(repo.update.mock.calls[0]).toEqual(['evt_100', { status: EventStatus.RESOLVING }]);
+		expect(resolvedDto.hasUserResolved).toBe(true);
+
+		repo.findResolution.mockResolvedValueOnce({
+			id: 'r1',
+			userId: 'user_bob',
+			eventId: 'evt_100',
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+
+		await expect(service.resolveEvent('user_bob', 'evt_100')).rejects.toThrow(ConflictException);
+	});
+
+	it('rejects confirmation on an already expired event', async () => {
+		repo.findOneWithDetails.mockResolvedValueOnce(
+			makeDetailedEvent({
+				status: EventStatus.EXPIRED,
+			}),
+		);
+
+		await expect(service.confirmEvent('user_bob', 'evt_100')).rejects.toThrow(BadRequestException);
+	});
+
+	it('filters events by radius (Haversine) and deletes S3 image when an event is removed', async () => {
+		const nearEvent = makeDetailedEvent({ id: 'near', latitude: -18.8792, longitude: 47.5079 });
+		const farEvent = makeDetailedEvent({ id: 'far', latitude: -19.5, longitude: 47.5079 });
+		repo.findAllWithDetails.mockResolvedValueOnce([nearEvent, farEvent]);
+
+		const filtered = await service.findAllPersonalized(null, {
+			lat: -18.8792,
+			lng: 47.5079,
+			radiusKm: 5,
+		});
+
+		expect(filtered).toHaveLength(1);
+		expect(filtered[0].id).toBe('near');
+
+		await service.remove('user_alice', 'evt_100');
+		expect(bucketS3.deleteFileIfManaged.mock.calls).toContainEqual([
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
+		]);
+	});
+});

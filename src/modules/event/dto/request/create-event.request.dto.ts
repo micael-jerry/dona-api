@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
 	IsDateString,
 	IsEnum,
@@ -7,7 +8,6 @@ import {
 	IsNotEmpty,
 	IsOptional,
 	IsString,
-	IsUrl,
 	MaxLength,
 } from 'class-validator';
 import { EventSeverity } from '../../../../../prisma/generated/enums';
@@ -53,6 +53,7 @@ export class CreateEventRequest {
 		description: 'GPS latitude',
 		example: -18.8792,
 	})
+	@Type(() => Number)
 	@IsLatitude()
 	@IsNotEmpty()
 	latitude!: number;
@@ -61,6 +62,7 @@ export class CreateEventRequest {
 		description: 'GPS longitude',
 		example: 47.5079,
 	})
+	@Type(() => Number)
 	@IsLongitude()
 	@IsNotEmpty()
 	longitude!: number;
@@ -75,18 +77,10 @@ export class CreateEventRequest {
 	severity?: EventSeverity;
 
 	@ApiPropertyOptional({
-		description: 'Optional photo URL of the incident',
-		example: 'https://images.unsplash.com/photo-1563720223185-11003d516935',
-	})
-	@IsUrl()
-	@IsOptional()
-	imageUrl?: string;
-
-	@ApiPropertyOptional({
-		description: 'Optional expiration timestamp',
-		example: '2026-09-13T22:00:00.000Z',
+		description: 'Optional expiration timestamp in ISO-8601 format (defaults to category TTL)',
+		example: '2026-12-13T22:00:00.000Z',
 	})
 	@IsDateString()
 	@IsOptional()
-	expiresAt?: Date;
+	expiresAt?: string;
 }

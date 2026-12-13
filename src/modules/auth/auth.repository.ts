@@ -103,12 +103,20 @@ export class AuthRepository {
 		userId: string,
 		newTokenHash: string,
 		expiresAt: Date,
-	): Promise<RefreshToken> {
+	): Promise<RefreshToken | null> {
 		return this.dbService.$transaction(async (tx) => {
-			await tx.refreshToken.update({
-				where: { id: oldTokenId },
+			const consumed = await tx.refreshToken.updateMany({
+				where: {
+					id: oldTokenId,
+					revokedAt: null,
+					expiresAt: { gt: new Date() },
+				},
 				data: { revokedAt: new Date() },
 			});
+
+			if (consumed.count !== 1) {
+				return null;
+			}
 
 			return tx.refreshToken.create({
 				data: {

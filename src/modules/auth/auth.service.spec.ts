@@ -107,19 +107,23 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 			rotateRefreshToken: jest.fn((oldId: string, userId: string, newHash: string, expiresAt: Date) => {
 				for (const record of refreshStore.values()) {
 					if (record.id === oldId) {
-						record.revokedAt = new Date();
+						if (record.revokedAt === null && record.expiresAt > new Date()) {
+							record.revokedAt = new Date();
+							const created: RefreshToken = {
+								id: `rt_${refreshStore.size + 1}`,
+								userId,
+								tokenHash: newHash,
+								revokedAt: null,
+								expiresAt,
+								createdAt: new Date(),
+							};
+							refreshStore.set(newHash, created);
+							return Promise.resolve(created);
+						}
+						return Promise.resolve(null);
 					}
 				}
-				const created: RefreshToken = {
-					id: `rt_${refreshStore.size + 1}`,
-					userId,
-					tokenHash: newHash,
-					revokedAt: null,
-					expiresAt,
-					createdAt: new Date(),
-				};
-				refreshStore.set(newHash, created);
-				return Promise.resolve(created);
+				return Promise.resolve(null);
 			}),
 			purgeExpiredTokens: jest.fn().mockResolvedValue(undefined),
 		};
@@ -184,6 +188,22 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 
 		// And the newly rotated token must also now be revoked because all sessions were invalidated
 		await expect(authService.refreshSession(rotated.refreshToken)).rejects.toThrow(UnauthorizedException);
+	});
+
+	it('allows only one synchronized request to redeem a refresh token', async () => {
+		const loginResult = await authService.login(UserMapper.toPayload(mockUser));
+
+		const outcomes = await Promise.allSettled([
+			authService.refreshSession(loginResult.refreshToken),
+			authService.refreshSession(loginResult.refreshToken),
+		]);
+
+		const fulfilled = outcomes.filter((outcome) => outcome.status === 'fulfilled');
+		const rejected = outcomes.filter((outcome) => outcome.status === 'rejected');
+
+		expect(fulfilled).toHaveLength(1);
+		expect(rejected).toHaveLength(1);
+		expect(rejected[0].status === 'rejected' && rejected[0].reason).toBeInstanceOf(UnauthorizedException);
 	});
 
 	it('revokes current access token and refresh token on logout', async () => {

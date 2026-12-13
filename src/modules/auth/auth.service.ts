@@ -135,7 +135,20 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		}
 
 		const { rawToken: nextRawToken, tokenHash: nextTokenHash } = this.authUtil.generateOpaqueRefreshToken();
-		await this.authRepository.rotateRefreshToken(storedToken.id, user.id, nextTokenHash, this.computeRefreshExpiry());
+		const rotatedToken = await this.authRepository.rotateRefreshToken(
+			storedToken.id,
+			user.id,
+			nextTokenHash,
+			this.computeRefreshExpiry(),
+		);
+		if (!rotatedToken) {
+			const latestToken = await this.authRepository.findRefreshTokenByHash(tokenHash);
+			if (latestToken?.revokedAt) {
+				await this.authRepository.revokeAllUserRefreshTokens(storedToken.userId);
+				throw new UnauthorizedException('Refresh token reuse detected. All sessions have been revoked.');
+			}
+			throw new UnauthorizedException('Invalid or expired refresh token');
+		}
 
 		const token = await this.authUtil.genAuthToken(UserMapper.toPayload(user));
 

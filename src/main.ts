@@ -5,6 +5,8 @@ import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { applySecurityHeaders, buildCorsOptions } from './common/security/http-security';
+import { NodeEnv } from './config/app';
 import { SwaggerConfig } from './config/swagger';
 
 function docBuilder(app: INestApplication, conf: SwaggerConfig) {
@@ -27,6 +29,9 @@ async function run() {
 	const app = await NestFactory.create<INestApplication>(AppModule);
 	const configService = app.get(ConfigService);
 	const port: number = configService.getOrThrow<number>('app.port');
+	const env: NodeEnv = configService.getOrThrow<NodeEnv>('app.env');
+	const uiUrl: string = configService.getOrThrow<string>('app.uiUrl');
+	const corsOrigins: string = configService.get<string>('app.corsOrigins') ?? '';
 	const swaggerConfig: SwaggerConfig = configService.getOrThrow<SwaggerConfig>('swagger');
 
 	const validationPipe: ValidationPipe = new ValidationPipe({
@@ -37,12 +42,10 @@ async function run() {
 	const httpExceptionFilter = new HttpExceptionFilter();
 	const prismaExceptionFilter = new PrismaExceptionFilter();
 
-	app.enableCors({
-		origin: '*',
-	});
+	applySecurityHeaders(app, env);
+	app.enableCors(buildCorsOptions(env, uiUrl, corsOrigins));
 	app.useGlobalPipes(validationPipe);
-	app.useGlobalFilters(httpExceptionFilter);
-	app.useGlobalFilters(prismaExceptionFilter);
+	app.useGlobalFilters(httpExceptionFilter, prismaExceptionFilter);
 
 	docBuilder(app, swaggerConfig);
 	await app.listen(port);

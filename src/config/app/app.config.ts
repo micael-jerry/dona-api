@@ -5,12 +5,14 @@ export default registerAs('app', () => ({
 	env: process.env.NODE_ENV as NodeEnv,
 	port: Number.parseInt(process.env.PORT || '8080', 10),
 	uiUrl: process.env.UI_URL,
+	corsOrigins: process.env.CORS_ORIGINS || '',
 	db: {
 		url: process.env.DATABASE_URL,
 	},
 	jwt: {
 		secretKey: process.env.JWT_SECRET_KEY,
 		expiresIn: process.env.JWT_EXPIRES_IN,
+		refreshExpiresDays: Number.parseInt(process.env.JWT_REFRESH_EXPIRES_DAYS || '30', 10),
 	},
 	google: {
 		clientId: process.env.GOOGLE_CLIENT_ID,
@@ -22,6 +24,7 @@ export default registerAs('app', () => ({
 		accessKeyId: process.env.S3_ACCESS_KEY_ID,
 		secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
 		endpoint: process.env.S3_ENDPOINT,
+		bucketName: process.env.S3_BUCKET_NAME || 'dona',
 	},
 	smtp: {
 		host: process.env.SMTP_HOST,

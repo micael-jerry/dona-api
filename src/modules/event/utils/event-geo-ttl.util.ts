@@ -67,14 +67,16 @@ export function computeBoundingBoxFromRadius(
 	lng: number,
 	radiusKm: number,
 ): { minLat: number; maxLat: number; longitudeRanges: { minLng: number; maxLng: number }[] } {
-	const latDelta = (radiusKm / EARTH_RADIUS_KM) * (180 / Math.PI);
-	const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
-	const lngDelta = (radiusKm / (EARTH_RADIUS_KM * cosLat)) * (180 / Math.PI);
+	const angularRadius = radiusKm / EARTH_RADIUS_KM;
+	const latitudeRadians = (lat * Math.PI) / 180;
+	const latDelta = (angularRadius * 180) / Math.PI;
+	const reachesPole = Math.abs(latitudeRadians) + angularRadius >= Math.PI / 2;
+	const lngDelta = reachesPole ? 180 : (Math.asin(Math.sin(angularRadius) / Math.cos(latitudeRadians)) * 180) / Math.PI;
 	const minLng = lng - lngDelta;
 	const maxLng = lng + lngDelta;
 	let longitudeRanges: { minLng: number; maxLng: number }[];
 
-	if (lngDelta >= 180) {
+	if (reachesPole || lngDelta >= 180) {
 		longitudeRanges = [{ minLng: -180, maxLng: 180 }];
 	} else if (minLng < -180) {
 		longitudeRanges = [

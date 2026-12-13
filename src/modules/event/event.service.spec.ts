@@ -327,4 +327,23 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		);
 		expect(whereJson).toContain(longitudeRangesJson);
 	});
+
+	it('includes opposite-longitude events when a radius reaches a pole', async () => {
+		const nearPoleEvent = makeDetailedEvent({
+			id: 'near-pole',
+			latitude: 89.9,
+			longitude: 179.9,
+		});
+		repo.findAllWithDetails.mockResolvedValueOnce([nearPoleEvent]);
+
+		const filtered = await service.findAllPersonalized(null, {
+			lat: 89.9,
+			lng: 0,
+			radiusKm: 50,
+		});
+
+		expect(filtered.map((event) => event.id)).toEqual(['near-pole']);
+		const whereJson = JSON.stringify(repo.findAllWithDetails.mock.calls[0][1]);
+		expect(whereJson).toContain('"longitude":{"gte":-180,"lte":180}');
+	});
 });

@@ -6,6 +6,7 @@ import { NodeEnv } from '../../config/app';
 import { BucketS3Service } from '../bucketS3/bucketS3.service';
 import { calculateResolutionStatus, EventRepository, EventWithDetails } from './event.repository';
 import { EventService } from './event.service';
+import { computeBoundingBoxFromRadius } from './utils/event-geo-ttl.util';
 
 const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 
@@ -67,6 +68,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			confirmEventAtomically: jest.fn().mockResolvedValue({ kind: 'confirmed' }),
 			findResolution: jest.fn().mockResolvedValue(null),
 			createResolution: jest.fn().mockResolvedValue({ id: 'r1' }),
+			resolveEventAtomically: jest.fn().mockResolvedValue({ kind: 'resolved', status: EventStatus.RESOLVING }),
 			update: jest.fn().mockResolvedValue(makeDetailedEvent()),
 			delete: jest.fn().mockResolvedValue(makeDetailedEvent()),
 			findAllWithDetails: jest.fn().mockResolvedValue([makeDetailedEvent()]),
@@ -144,9 +146,6 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 	});
 
 	it('commits confirmation votes and event TTL updates atomically', async () => {
-		(repo as unknown as { confirmEventAtomically: jest.Mock }).confirmEventAtomically = jest
-			.fn()
-			.mockResolvedValue({ kind: 'confirmed' });
 		repo.findOneWithDetails.mockResolvedValueOnce(
 			makeDetailedEvent({
 				status: EventStatus.RESOLVING,
@@ -156,11 +155,10 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 		await service.confirmEvent('user_bob', 'evt_100');
 
-		expect((repo as unknown as { confirmEventAtomically: jest.Mock }).confirmEventAtomically).toHaveBeenCalledWith(
-			'user_bob',
-			'evt_100',
-			expect.any(Date),
-		);
+		const [userId, eventId, confirmedAt] = repo.confirmEventAtomically.mock.calls[0];
+		expect(userId).toBe('user_bob');
+		expect(eventId).toBe('evt_100');
+		expect(confirmedAt).toBeInstanceOf(Date);
 	});
 
 	it('logs expiration sweep failures and keeps subsequent sweeps enabled', async () => {
@@ -174,8 +172,8 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
 			await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
 
-			expect(repo.expireStaleEvents).toHaveBeenCalledTimes(2);
-			expect(loggerError).toHaveBeenCalled();
+			expect(repo.expireStaleEvents.mock.calls.length).toBe(2);
+			expect(loggerError.mock.calls.length).toBeGreaterThan(0);
 		} finally {
 			service.onModuleDestroy();
 			loggerError.mockRestore();
@@ -192,12 +190,13 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 		await service.updateImage('user_alice', 'evt_100', fakeFile, undefined);
 
-		expect(repo.update).toHaveBeenCalledWith('evt_100', {
-			imageUrl: 'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png',
-		});
-		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+		expect(repo.update.mock.calls).toContainEqual([
+			'evt_100',
+			{ imageUrl: 'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png' },
+		]);
+		expect(bucketS3.removeImage.mock.calls).toContainEqual([
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
-		);
+		]);
 		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(bucketS3.removeImage.mock.invocationCallOrder[0]);
 	});
 
@@ -211,25 +210,22 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 		await expect(service.updateImage('user_alice', 'evt_100', fakeFile, undefined)).rejects.toThrow('DB write error');
 
-		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+		expect(bucketS3.removeImage.mock.calls).toContainEqual([
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png',
-		);
+		]);
 	});
 
 	it('persists removal of an image before deleting the previous object', async () => {
 		await service.removeImage('user_alice', 'evt_100');
 
-		expect(repo.update).toHaveBeenCalledWith('evt_100', { imageUrl: null });
-		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+		expect(repo.update.mock.calls).toContainEqual(['evt_100', { imageUrl: null }]);
+		expect(bucketS3.removeImage.mock.calls).toContainEqual([
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
-		);
+		]);
 		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(bucketS3.removeImage.mock.invocationCallOrder[0]);
 	});
 
 	it('records user resolution vote, transitions status to RESOLVING, and rejects duplicate resolution', async () => {
-		(repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically = jest
-			.fn()
-			.mockResolvedValue({ kind: 'resolved', status: EventStatus.RESOLVING });
 		repo.findOneWithDetails.mockResolvedValueOnce(
 			makeDetailedEvent({
 				status: EventStatus.RESOLVING,
@@ -240,14 +236,13 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 		const resolvedDto = await service.resolveEvent('user_bob', 'evt_100');
 
-		expect((repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically).toHaveBeenCalledWith(
-			'user_bob',
-			'evt_100',
-			expect.any(Date),
-		);
+		const [userId, eventId, resolvedAt] = repo.resolveEventAtomically.mock.calls[0];
+		expect(userId).toBe('user_bob');
+		expect(eventId).toBe('evt_100');
+		expect(resolvedAt).toBeInstanceOf(Date);
 		expect(resolvedDto.hasUserResolved).toBe(true);
 
-		(repo as unknown as { resolveEventAtomically: jest.Mock }).resolveEventAtomically.mockResolvedValueOnce({
+		repo.resolveEventAtomically.mockResolvedValueOnce({
 			kind: 'duplicate',
 		});
 
@@ -255,7 +250,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 	});
 
 	it('rejects confirmation on an already expired event', async () => {
-		(repo.confirmEventAtomically as jest.Mock).mockResolvedValueOnce({ kind: 'expired' });
+		repo.confirmEventAtomically.mockResolvedValueOnce({ kind: 'expired' });
 
 		await expect(service.confirmEvent('user_bob', 'evt_100')).rejects.toThrow(BadRequestException);
 	});
@@ -281,14 +276,17 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 	});
 
 	it('applies radius pagination across all candidate batches, not only the first batch', async () => {
-		const outsideRadiusEvents = Array.from({ length: 500 }, (_, index) =>
+		const outsideRadiusEvents = [...Array(500).keys()].map((index) =>
 			makeDetailedEvent({ id: `outside-${index}`, latitude: -19.5, longitude: 47.5079 }),
 		);
 		const inRadiusEvents = [
 			makeDetailedEvent({ id: 'near-first', latitude: -18.8792, longitude: 47.5079 }),
 			makeDetailedEvent({ id: 'near-second', latitude: -18.8792, longitude: 47.5079 }),
 		];
-		repo.findAllWithDetails.mockReset().mockResolvedValueOnce(outsideRadiusEvents).mockResolvedValueOnce(inRadiusEvents);
+		repo.findAllWithDetails
+			.mockReset()
+			.mockResolvedValueOnce(outsideRadiusEvents)
+			.mockResolvedValueOnce(inRadiusEvents);
 
 		const filtered = await service.findAllPersonalized(null, {
 			lat: -18.8792,
@@ -303,5 +301,30 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			[500, 0],
 			[500, 500],
 		]);
+	});
+
+	it('includes both sides of the antimeridian in the SQL candidate filter', async () => {
+		const acrossBoundary = makeDetailedEvent({
+			id: 'across-boundary',
+			latitude: 0,
+			longitude: -179.99,
+		});
+		repo.findAllWithDetails.mockResolvedValueOnce([acrossBoundary]);
+
+		const filtered = await service.findAllPersonalized(null, {
+			lat: 0,
+			lng: 179.99,
+			radiusKm: 5,
+		});
+
+		expect(filtered.map((event) => event.id)).toEqual(['across-boundary']);
+		const expectedRanges = computeBoundingBoxFromRadius(0, 179.99, 5).longitudeRanges;
+		const whereJson = JSON.stringify(repo.findAllWithDetails.mock.calls[0][1]);
+		const longitudeRangesJson = JSON.stringify(
+			expectedRanges.map((range) => ({
+				longitude: { gte: range.minLng, lte: range.maxLng },
+			})),
+		);
+		expect(whereJson).toContain(longitudeRangesJson);
 	});
 });

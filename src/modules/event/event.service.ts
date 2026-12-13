@@ -179,10 +179,11 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		const limit = query.limit ?? 100;
 		const offset = query.offset ?? 0;
 
-		const hasRadiusFilter = query.lat !== undefined && query.lng !== undefined;
+		const radiusCenter =
+			query.lat !== undefined && query.lng !== undefined ? { lat: query.lat, lng: query.lng } : undefined;
 		const radiusKm = query.radiusKm ?? 10;
 
-		if (hasRadiusFilter) {
+		if (radiusCenter) {
 			const matchingEvents: EventWithDetails[] = [];
 			let candidateOffset = 0;
 
@@ -195,7 +196,8 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 				);
 				matchingEvents.push(
 					...candidates.filter(
-						(event) => haversineDistanceKm(query.lat!, query.lng!, event.latitude, event.longitude) <= radiusKm,
+						(event) =>
+							haversineDistanceKm(radiusCenter.lat, radiusCenter.lng, event.latitude, event.longitude) <= radiusKm,
 					),
 				);
 				candidateOffset += candidates.length;
@@ -354,7 +356,13 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 			const bbox = computeBoundingBoxFromRadius(query.lat, query.lng, query.radiusKm ?? 10);
 			andConditions.push({
 				latitude: { gte: bbox.minLat, lte: bbox.maxLat },
-				longitude: { gte: bbox.minLng, lte: bbox.maxLng },
+				...(bbox.longitudeRanges.length === 1
+					? { longitude: { gte: bbox.longitudeRanges[0].minLng, lte: bbox.longitudeRanges[0].maxLng } }
+					: {
+							OR: bbox.longitudeRanges.map((range) => ({
+								longitude: { gte: range.minLng, lte: range.maxLng },
+							})),
+						}),
 			});
 		} else if (
 			query.minLat !== undefined ||

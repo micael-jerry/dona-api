@@ -21,6 +21,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { UserPayload } from '../auth/payload/user.payload';
 import { AuthType } from '../auth/types/auth.type';
 import { ImageFileValidationPipe } from '../bucketS3/pipes/image-file-validation.pipe';
+import { MAX_IMAGE_SIZE_BYTES } from '../bucketS3/utils/image-validator.util';
 import {
 	CreateEventRequest,
 	DeleteEventResponse,
@@ -51,7 +52,7 @@ export class EventController {
 	})
 	@ApiCommonHttpErrorDecorator()
 	@Auth(AuthType.AUTHENTICATED)
-	@UseInterceptors(FileInterceptor('image'))
+	@UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
 	@Post()
 	create(
 		@CurrentUser() { id }: UserPayload,
@@ -206,7 +207,7 @@ export class EventController {
 	})
 	@ApiCommonHttpErrorDecorator()
 	@Auth(AuthType.AUTHENTICATED)
-	@UseInterceptors(FileInterceptor('image'))
+	@UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
 	@Patch(':id')
 	update(
 		@CurrentUser() user: UserPayload,
@@ -245,7 +246,7 @@ export class EventController {
 	})
 	@ApiCommonHttpErrorDecorator()
 	@Auth(AuthType.AUTHENTICATED)
-	@UseInterceptors(FileInterceptor('file'))
+	@UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
 	@Patch(':id/image')
 	updateImage(
 		@CurrentUser() user: UserPayload,

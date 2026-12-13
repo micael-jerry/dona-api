@@ -23,7 +23,7 @@ import {
 	UpdateEventRequest,
 } from './dto';
 import { EventMapper } from './event.mapper';
-import { EventRepository } from './event.repository';
+import { EventRepository, EventWithDetails } from './event.repository';
 import {
 	computeBoundingBoxFromRadius,
 	computeInitialExpiresAt,
@@ -32,6 +32,7 @@ import {
 } from './utils/event-geo-ttl.util';
 
 const EXPIRATION_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
+const RADIUS_CANDIDATE_BATCH_SIZE = 500;
 
 /**
  * Application service governing road event creation, S3 photo lifecycle, spatial map queries,
@@ -181,18 +182,34 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		const hasRadiusFilter = query.lat !== undefined && query.lng !== undefined;
 		const radiusKm = query.radiusKm ?? 10;
 
-		const dbLimit = hasRadiusFilter ? Math.min(500, limit * 3) : limit;
-		const dbSkip = hasRadiusFilter ? 0 : offset;
+		if (hasRadiusFilter) {
+			const matchingEvents: EventWithDetails[] = [];
+			let candidateOffset = 0;
 
-		const events = await this.eventRepository.findAllWithDetails(userId, where, dbLimit, dbSkip);
+			while (matchingEvents.length < offset + limit) {
+				const candidates = await this.eventRepository.findAllWithDetails(
+					userId,
+					where,
+					RADIUS_CANDIDATE_BATCH_SIZE,
+					candidateOffset,
+				);
+				matchingEvents.push(
+					...candidates.filter(
+						(event) => haversineDistanceKm(query.lat!, query.lng!, event.latitude, event.longitude) <= radiusKm,
+					),
+				);
+				candidateOffset += candidates.length;
 
-		const filteredEvents = hasRadiusFilter
-			? events
-					.filter((e) => haversineDistanceKm(query.lat!, query.lng!, e.latitude, e.longitude) <= radiusKm)
-					.slice(offset, offset + limit)
-			: events;
+				if (candidates.length < RADIUS_CANDIDATE_BATCH_SIZE) {
+					break;
+				}
+			}
 
-		return filteredEvents.map((event) => EventMapper.toDto(event, userId));
+			return matchingEvents.slice(offset, offset + limit).map((event) => EventMapper.toDto(event, userId));
+		}
+
+		const events = await this.eventRepository.findAllWithDetails(userId, where, limit, offset);
+		return events.map((event) => EventMapper.toDto(event, userId));
 	}
 
 	/**

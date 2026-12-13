@@ -279,4 +279,29 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
 		]);
 	});
+
+	it('applies radius pagination across all candidate batches, not only the first batch', async () => {
+		const outsideRadiusEvents = Array.from({ length: 500 }, (_, index) =>
+			makeDetailedEvent({ id: `outside-${index}`, latitude: -19.5, longitude: 47.5079 }),
+		);
+		const inRadiusEvents = [
+			makeDetailedEvent({ id: 'near-first', latitude: -18.8792, longitude: 47.5079 }),
+			makeDetailedEvent({ id: 'near-second', latitude: -18.8792, longitude: 47.5079 }),
+		];
+		repo.findAllWithDetails.mockReset().mockResolvedValueOnce(outsideRadiusEvents).mockResolvedValueOnce(inRadiusEvents);
+
+		const filtered = await service.findAllPersonalized(null, {
+			lat: -18.8792,
+			lng: 47.5079,
+			radiusKm: 5,
+			offset: 1,
+			limit: 1,
+		});
+
+		expect(filtered.map((event) => event.id)).toEqual(['near-second']);
+		expect(repo.findAllWithDetails.mock.calls.map(([, , take, skip]) => [take, skip])).toEqual([
+			[500, 0],
+			[500, 500],
+		]);
+	});
 });

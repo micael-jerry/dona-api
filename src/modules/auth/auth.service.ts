@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import {
+	BadRequestException,
+	Injectable,
+	Logger,
+	OnModuleDestroy,
+	OnModuleInit,
+	UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../../../prisma/generated/client';
 import { HashingService } from '../../common/hashing/hashing.service';
@@ -21,6 +28,7 @@ const TOKEN_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 @Injectable()
 export class AuthService implements OnModuleInit, OnModuleDestroy {
 	private cleanupTimer?: NodeJS.Timeout;
+	private readonly logger = new Logger(AuthService.name);
 
 	constructor(
 		private readonly authRepository: AuthRepository,
@@ -36,7 +44,12 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 		}
 
 		this.cleanupTimer = setInterval(() => {
-			void this.authRepository.purgeExpiredTokens();
+			void this.authRepository.purgeExpiredTokens().catch((error: unknown) => {
+				this.logger.error(
+					'Failed to purge expired authentication tokens.',
+					error instanceof Error ? error.stack : String(error),
+				);
+			});
 		}, TOKEN_CLEANUP_INTERVAL_MS);
 		this.cleanupTimer.unref();
 	}

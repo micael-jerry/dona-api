@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshToken, User, UserRole } from '../../../prisma/generated/client';
@@ -15,6 +15,7 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 	let jwtService: JwtService;
 	let authUtil: AuthUtil;
 	let authService: AuthService;
+	let configService: jest.Mocked<ConfigService>;
 	let consumedJtis: Set<string>;
 	let refreshStore: Map<string, RefreshToken>;
 	let mockUser: User;
@@ -141,9 +142,9 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 			sendResetPasswordEmail: jest.fn(),
 		} as unknown as MailerService;
 
-		const configService = {
+		configService = {
 			get: jest.fn((key: string) => (key === 'app.env' ? NodeEnv.TEST : undefined)),
-		} as unknown as ConfigService;
+		} as unknown as jest.Mocked<ConfigService>;
 
 		authService = new AuthService(
 			authRepository as unknown as AuthRepository,
@@ -204,6 +205,30 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 		expect(fulfilled).toHaveLength(1);
 		expect(rejected).toHaveLength(1);
 		expect(rejected[0].status === 'rejected' && rejected[0].reason).toBeInstanceOf(UnauthorizedException);
+	});
+
+	it('logs token-purge failures and keeps subsequent cleanup attempts enabled', async () => {
+		jest.useFakeTimers();
+		const loggerError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+		try {
+			configService.get.mockImplementation((key: string) =>
+				key === 'app.env' ? NodeEnv.PROD : undefined,
+			);
+			authRepository.purgeExpiredTokens
+				.mockRejectedValueOnce(new Error('temporary database failure'))
+				.mockResolvedValueOnce(undefined);
+
+			authService.onModuleInit();
+			await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
+			await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
+
+			expect(authRepository.purgeExpiredTokens).toHaveBeenCalledTimes(2);
+			expect(loggerError).toHaveBeenCalled();
+		} finally {
+			authService.onModuleDestroy();
+			loggerError.mockRestore();
+			jest.useRealTimers();
+		}
 	});
 
 	it('revokes current access token and refresh token on logout', async () => {

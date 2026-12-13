@@ -134,9 +134,11 @@ pnpm exec prisma generate
 # Apply pending migrations in staging / production
 pnpm exec prisma migrate deploy
 
-# Seed baseline event categories and test accounts
+# Production/staging: seed baseline event categories only
 pnpm run seed
 
-# Reset and re-seed test database
+# Local/test: reset database and seed categories plus development accounts
 pnpm run reset:db:test
 ```
+
+Do not run `pnpm run seed:dev` in staging or production. The development seed creates fixed-password accounts, including `admin@dona.app`.

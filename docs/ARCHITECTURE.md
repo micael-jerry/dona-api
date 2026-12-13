@@ -50,7 +50,9 @@ Every incoming HTTP request traverses a deterministic pipeline from the network 
 dona-api/
 ├── prisma/
 │   ├── schema.prisma              # Source of truth for PostgreSQL models, enums, and indexes
-│   ├── seed.ts                    # Idempotent seeding for event categories and baseline users
+│   ├── seed.ts                    # Production-safe, idempotent event-category seeding
+│   ├── seed-categories.ts         # Shared event-category seed implementation
+│   ├── seed-dev.ts                # Development/test accounts and categories
 │   └── migrations/                # Versioned SQL schema migrations
 ├── src/
 │   ├── main.ts                    # Server bootstrap, security headers, CORS, pipes, filters, Swagger

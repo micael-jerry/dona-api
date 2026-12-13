@@ -100,18 +100,23 @@ All environment variables are validated at startup against [`src/config/env.sche
 | `SMTP_AUTH_USER` | Yes | — | SMTP authentication username. |
 | `SMTP_AUTH_PASS` | Yes | — | SMTP authentication password. |
 
-### 4. Database Migrations & Seed
+### 4. Database Migrations & Seeding
 
 ```bash
 # Generate Prisma Client
 pnpm exec prisma generate
 
-# Apply database migrations
+# Apply database migrations (local, test, staging, or production)
 pnpm exec prisma migrate deploy
 
-# Seed default event categories and sample accounts
+# Production/staging: seed event categories only
 pnpm run seed
+
+# Local/development: seed event categories and fixed-password sample accounts
+pnpm run seed:dev
 ```
+
+Use `pnpm run seed` for staging and production; it seeds event categories only. The `seed:dev` command creates fixed-password accounts (including an `ADMIN` account) and must not be run against production databases.
 
 ### 5. Running the Server
 

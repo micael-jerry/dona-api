@@ -3,6 +3,7 @@ import {
 	ConflictException,
 	ForbiddenException,
 	Injectable,
+	Logger,
 	NotFoundException,
 	OnModuleDestroy,
 	OnModuleInit,
@@ -40,6 +41,7 @@ const EXPIRATION_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
 @Injectable()
 export class EventService implements OnModuleInit, OnModuleDestroy {
 	private expirationTimer?: NodeJS.Timeout;
+	private readonly logger = new Logger(EventService.name);
 
 	constructor(
 		private readonly eventRepository: EventRepository,
@@ -53,7 +55,9 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		}
 
 		this.expirationTimer = setInterval(() => {
-			void this.eventRepository.expireStaleEvents();
+			void this.eventRepository.expireStaleEvents().catch((error: unknown) => {
+				this.logger.error('Failed to expire stale events.', error instanceof Error ? error.stack : String(error));
+			});
 		}, EXPIRATION_SWEEP_INTERVAL_MS);
 		this.expirationTimer.unref();
 	}

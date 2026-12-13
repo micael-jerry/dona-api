@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import 'multer';
 import { EventSeverity, EventStatus } from '../../../prisma/generated/enums';
@@ -15,6 +15,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 	let bucketS3: jest.Mocked<
 		Pick<BucketS3Service, 'uploadImage' | 'replaceImage' | 'removeImage' | 'deleteFileIfManaged'>
 	>;
+	let configService: jest.Mocked<ConfigService>;
 
 	const makeDetailedEvent = (overrides: Partial<EventWithDetails> = {}): EventWithDetails => ({
 		id: 'evt_100',
@@ -83,9 +84,9 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			deleteFileIfManaged: jest.fn().mockResolvedValue(undefined),
 		};
 
-		const configService = {
+		configService = {
 			get: jest.fn().mockReturnValue(NodeEnv.TEST),
-		} as unknown as ConfigService;
+		} as unknown as jest.Mocked<ConfigService>;
 
 		service = new EventService(repo, bucketS3 as unknown as BucketS3Service, configService);
 	});
@@ -141,6 +142,26 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		expect(calculateResolutionStatus(1, 2)).toBe(EventStatus.EXPIRED);
 	});
 
+	it('logs expiration sweep failures and keeps subsequent sweeps enabled', async () => {
+		jest.useFakeTimers();
+		const loggerError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+		try {
+			configService.get.mockReturnValue(NodeEnv.PROD);
+			repo.expireStaleEvents.mockRejectedValueOnce(new Error('temporary database failure')).mockResolvedValueOnce(0);
+
+			service.onModuleInit();
+			await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
+			await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
+
+			expect(repo.expireStaleEvents).toHaveBeenCalledTimes(2);
+			expect(loggerError).toHaveBeenCalled();
+		} finally {
+			service.onModuleDestroy();
+			loggerError.mockRestore();
+			jest.useRealTimers();
+		}
+	});
+
 	it('persists a replacement image before deleting the previous object', async () => {
 		const fakeFile = {
 			buffer: VALID_PNG,
@@ -156,9 +177,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		expect(bucketS3.removeImage).toHaveBeenCalledWith(
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
 		);
-		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
-			bucketS3.removeImage.mock.invocationCallOrder[0],
-		);
+		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(bucketS3.removeImage.mock.invocationCallOrder[0]);
 	});
 
 	it('deletes a newly uploaded replacement when image URL persistence fails', async () => {
@@ -169,9 +188,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		} as Express.Multer.File;
 		repo.update.mockRejectedValueOnce(new Error('DB write error'));
 
-		await expect(service.updateImage('user_alice', 'evt_100', fakeFile, undefined)).rejects.toThrow(
-			'DB write error',
-		);
+		await expect(service.updateImage('user_alice', 'evt_100', fakeFile, undefined)).rejects.toThrow('DB write error');
 
 		expect(bucketS3.removeImage).toHaveBeenCalledWith(
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png',
@@ -185,9 +202,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 		expect(bucketS3.removeImage).toHaveBeenCalledWith(
 			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
 		);
-		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
-			bucketS3.removeImage.mock.invocationCallOrder[0],
-		);
+		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(bucketS3.removeImage.mock.invocationCallOrder[0]);
 	});
 
 	it('records user resolution vote, transitions status to RESOLVING, and rejects duplicate resolution', async () => {

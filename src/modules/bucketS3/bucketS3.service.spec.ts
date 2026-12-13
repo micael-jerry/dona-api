@@ -99,9 +99,7 @@ describe('BucketS3Service', () => {
 		await service.removeImage('https://lh3.googleusercontent.com/a/external-google-avatar');
 		expect(mockSend).not.toHaveBeenCalled();
 
-		await service.removeImage(
-			'https://proj.supabase.co/storage/v1/object/public/dona/events/old-photo.jpg',
-		);
+		await service.removeImage('https://proj.supabase.co/storage/v1/object/public/dona/events/old-photo.jpg');
 		expect(mockSend).toHaveBeenCalledTimes(1);
 	});
 });

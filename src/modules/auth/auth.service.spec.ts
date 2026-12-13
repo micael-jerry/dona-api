@@ -211,9 +211,7 @@ describe('AuthService (sessions, purpose enforcement & OAuth code exchange)', ()
 		jest.useFakeTimers();
 		const loggerError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 		try {
-			configService.get.mockImplementation((key: string) =>
-				key === 'app.env' ? NodeEnv.PROD : undefined,
-			);
+			configService.get.mockImplementation((key: string) => (key === 'app.env' ? NodeEnv.PROD : undefined));
 			authRepository.purgeExpiredTokens
 				.mockRejectedValueOnce(new Error('temporary database failure'))
 				.mockResolvedValueOnce(undefined);

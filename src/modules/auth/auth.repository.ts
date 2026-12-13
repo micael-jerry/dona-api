@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { User } from '../../../prisma/generated/client';
+import { RefreshToken, User } from '../../../prisma/generated/client';
 import { UserCreateInput } from '../../../prisma/generated/models';
 import { DbService } from '../../db/db.service';
 
@@ -7,34 +7,18 @@ import { DbService } from '../../db/db.service';
 export class AuthRepository {
 	constructor(private readonly dbService: DbService) {}
 
-	/**
-	 * Creates a new user record in the database.
-	 *
-	 * @param {UserCreateInput} data - The data to create the user with.
-	 * @returns {Promise<User>} The created user.
-	 */
 	async createUser(data: UserCreateInput): Promise<User> {
 		return this.dbService.user.create({ data });
 	}
 
-	/**
-	 * Finds a user by their email address.
-	 * Throws an error if the user is not found.
-	 *
-	 * @param {string} email - The email address to search for.
-	 * @returns {Promise<User>} The found user.
-	 * @throws {Error} If no user is found with the given email.
-	 */
 	async findUserByEmail(email: string): Promise<User> {
 		return this.dbService.user.findUniqueOrThrow({ where: { email } });
 	}
 
-	/**
-	 * Updates a user's status to mark their email as verified.
-	 *
-	 * @param {string} email - The email address of the user to update.
-	 * @returns {Promise<User>} The updated user.
-	 */
+	async findUserById(id: string): Promise<User> {
+		return this.dbService.user.findUniqueOrThrow({ where: { id } });
+	}
+
 	async setEmailVerified(email: string): Promise<User> {
 		return this.dbService.user.update({
 			where: { email },
@@ -44,13 +28,6 @@ export class AuthRepository {
 		});
 	}
 
-	/**
-	 * Updates the password for a specific user.
-	 *
-	 * @param {string} userId - The ID of the user.
-	 * @param {string} hashedPassword - The new hashed password.
-	 * @returns {Promise<User>} The updated user.
-	 */
 	async updatePassword(userId: string, hashedPassword: string): Promise<User> {
 		return this.dbService.user.update({
 			where: { id: userId },
@@ -60,19 +37,87 @@ export class AuthRepository {
 		});
 	}
 
-	/**
-	 * Returns true if the given JTI has already been consumed (token was used).
-	 */
 	async isJtiConsumed(jti: string): Promise<boolean> {
 		const record = await this.dbService.usedToken.findUnique({ where: { jti } });
 		return record !== null;
 	}
 
-	/**
-	 * Marks a JTI as consumed, preventing any future use of the associated token.
-	 * @param expiresAt - mirrors the token expiry so stale records can be purged later.
-	 */
 	async consumeJti(jti: string, expiresAt: Date): Promise<void> {
 		await this.dbService.usedToken.create({ data: { jti, expiresAt } });
+	}
+
+	async createRefreshToken(userId: string, tokenHash: string, expiresAt: Date): Promise<RefreshToken> {
+		return this.dbService.refreshToken.create({
+			data: {
+				userId,
+				tokenHash,
+				expiresAt,
+			},
+		});
+	}
+
+	async findRefreshTokenByHash(tokenHash: string): Promise<RefreshToken | null> {
+		return this.dbService.refreshToken.findUnique({
+			where: { tokenHash },
+		});
+	}
+
+	async revokeRefreshTokenByHash(tokenHash: string): Promise<void> {
+		await this.dbService.refreshToken.updateMany({
+			where: {
+				tokenHash,
+				revokedAt: null,
+			},
+			data: {
+				revokedAt: new Date(),
+			},
+		});
+	}
+
+	async revokeAllUserRefreshTokens(userId: string): Promise<void> {
+		await this.dbService.refreshToken.updateMany({
+			where: {
+				userId,
+				revokedAt: null,
+			},
+			data: {
+				revokedAt: new Date(),
+			},
+		});
+	}
+
+	// Atomically marks the consumed refresh token as revoked and inserts its rotated successor
+	async rotateRefreshToken(
+		oldTokenId: string,
+		userId: string,
+		newTokenHash: string,
+		expiresAt: Date,
+	): Promise<RefreshToken> {
+		return this.dbService.$transaction(async (tx) => {
+			await tx.refreshToken.update({
+				where: { id: oldTokenId },
+				data: { revokedAt: new Date() },
+			});
+
+			return tx.refreshToken.create({
+				data: {
+					userId,
+					tokenHash: newTokenHash,
+					expiresAt,
+				},
+			});
+		});
+	}
+
+	// Purges expired UsedToken and expired RefreshToken rows to prevent unbounded table growth
+	async purgeExpiredTokens(now = new Date()): Promise<void> {
+		await Promise.all([
+			this.dbService.usedToken.deleteMany({
+				where: { expiresAt: { lte: now } },
+			}),
+			this.dbService.refreshToken.deleteMany({
+				where: { expiresAt: { lte: now } },
+			}),
+		]);
 	}
 }

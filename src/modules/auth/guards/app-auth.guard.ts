@@ -7,8 +7,7 @@ import { AUTH_TYPE_METADATA_KEY } from '../constants/auth-type-metadata-key.cons
 import { UserPayload } from '../payload/user.payload';
 import { AuthType } from '../types/auth.type';
 
-// Global guard that runs on every request.
-// Reads the auth type set by @Auth() and decides whether to allow or block access.
+// Global guard registered via APP_GUARD that denies access by default unless @Auth() is declared
 @Injectable()
 export class AppAuthGuard implements CanActivate {
 	constructor(
@@ -19,7 +18,7 @@ export class AppAuthGuard implements CanActivate {
 	async canActivate(context: ExecutionContext): Promise<boolean> {
 		const authType: AuthType | undefined = this.extractAuthType(context);
 
-		// If no @Auth() decorator was applied, we deny access by default
+		// Deny by default when a route or controller lacks an explicit @Auth() policy
 		if (!authType) {
 			throw new ForbiddenException('Access Denied');
 		}
@@ -52,14 +51,7 @@ export class AppAuthGuard implements CanActivate {
 		}
 
 		try {
-			const user: UserPayload | undefined = await this.authUtil.verifyToken<UserPayload>(token);
-			if (!user) {
-				if (authType === AuthType.PUBLIC) {
-					return true;
-				}
-				throw new UnauthorizedException('Access Denied, Invalid token');
-			}
-
+			const user: UserPayload = await this.authUtil.verifyAccessToken(token);
 			req.user = user;
 			return true;
 		} catch {

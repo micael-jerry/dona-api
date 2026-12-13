@@ -1,31 +1,48 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { User } from '../../../prisma/generated/client';
 import { HashingService } from '../../common/hashing/hashing.service';
+import { NodeEnv } from '../../config/app';
 import { MailerService } from '../mailer/mailer.service';
+import { UserMapper } from '../user/user.mapper';
 import { AuthRepository } from './auth.repository';
 import { AuthUtil } from './auth.util';
 import { ResetPasswordRequest, ResetPasswordRequestRequest, SignupRequest } from './dto/request';
-import { ResetPasswordRequestResponse } from './dto/response';
+import { LogoutResponse, ResetPasswordRequestResponse } from './dto/response';
 import { SpecialPayload, SpecialTokenPurpose } from './payload/special.payload';
 import { UserPayload } from './payload/user.payload';
 
+const TOKEN_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit, OnModuleDestroy {
+	private cleanupTimer?: NodeJS.Timeout;
+
 	constructor(
 		private readonly authRepository: AuthRepository,
 		private readonly hashingService: HashingService,
 		private readonly authUtil: AuthUtil,
 		private readonly mailerService: MailerService,
+		private readonly configService: ConfigService,
 	) {}
 
-	/**
-	 * Registers a new user.
-	 * Hashes the user's password, creates the user record in the database,
-	 * and triggers welcome and verification emails.
-	 *
-	 * @param {SignupRequest} signupData - The user's registration data including password.
-	 * @returns {Promise<User>} The created user object.
-	 */
+	onModuleInit(): void {
+		if (this.configService.get<NodeEnv>('app.env') === NodeEnv.TEST) {
+			return;
+		}
+
+		this.cleanupTimer = setInterval(() => {
+			void this.authRepository.purgeExpiredTokens();
+		}, TOKEN_CLEANUP_INTERVAL_MS);
+		this.cleanupTimer.unref();
+	}
+
+	onModuleDestroy(): void {
+		if (this.cleanupTimer) {
+			clearInterval(this.cleanupTimer);
+		}
+	}
+
 	async signup({ password, ...rest }: SignupRequest): Promise<User> {
 		const hashedPassword = await this.hashingService.hash(password);
 
@@ -43,15 +60,6 @@ export class AuthService {
 		return createdUser;
 	}
 
-	/**
-	 * Validates a user's credentials.
-	 * Checks if the user exists and if the provided password matches the hashed password.
-	 *
-	 * @param {string} email - The user's email address.
-	 * @param {string} pass - The user's plain text password.
-	 * @returns {Promise<User | null>} The user object if validation succeeds, null otherwise.
-	 * @throws {BadRequestException} If the user registered via Google OAuth and has no password.
-	 */
 	async validateUser(email: string, pass: string): Promise<User | null> {
 		let user: User;
 
@@ -68,30 +76,107 @@ export class AuthService {
 		return (await this.hashingService.compare(pass, user.password)) ? user : null;
 	}
 
-	/**
-	 * Generates an authentication token for a validated user.
-	 *
-	 * @param {UserPayload} userPayload - The payload containing basic user information.
-	 * @returns {Promise<{ token: string; user: User }>} An object containing the generated JWT token and the full user object.
-	 */
-	async login(userPayload: UserPayload): Promise<{ token: string; user: User }> {
+	async login(userPayload: UserPayload): Promise<{ token: string; refreshToken: string; user: User }> {
 		const user = await this.authRepository.findUserByEmail(userPayload.email);
+		const freshPayload = UserMapper.toPayload(user);
+
+		const token = await this.authUtil.genAuthToken(freshPayload);
+		const { rawToken, tokenHash } = this.authUtil.generateOpaqueRefreshToken();
+		const expiresAt = this.computeRefreshExpiry();
+
+		await this.authRepository.createRefreshToken(user.id, tokenHash, expiresAt);
 
 		return {
-			token: await this.authUtil.genAuthToken(userPayload),
+			token,
+			refreshToken: rawToken,
 			user,
 		};
 	}
 
-	/**
-	 * Verifies a user's email address using a special verification token.
-	 *
-	 * @param {string} verifyEmailToken - The token sent to the user's email.
-	 * @returns {Promise<User>} The updated user object with email verified.
-	 * @throws {BadRequestException} If the email is already verified.
-	 */
+	// Rotates a valid refresh token and revokes all user sessions if replay of a used token is detected
+	async refreshSession(rawRefreshToken: string): Promise<{ token: string; refreshToken: string; user: User }> {
+		const tokenHash = this.authUtil.hashRefreshToken(rawRefreshToken);
+		const storedToken = await this.authRepository.findRefreshTokenByHash(tokenHash);
+
+		if (!storedToken) {
+			throw new UnauthorizedException('Invalid or expired refresh token');
+		}
+
+		if (storedToken.revokedAt !== null) {
+			await this.authRepository.revokeAllUserRefreshTokens(storedToken.userId);
+			throw new UnauthorizedException('Refresh token reuse detected. All sessions have been revoked.');
+		}
+
+		if (storedToken.expiresAt <= new Date()) {
+			await this.authRepository.revokeRefreshTokenByHash(tokenHash);
+			throw new UnauthorizedException('Refresh token has expired');
+		}
+
+		let user: User;
+		try {
+			user = await this.authRepository.findUserById(storedToken.userId);
+		} catch {
+			throw new UnauthorizedException('User session is no longer valid');
+		}
+
+		const { rawToken: nextRawToken, tokenHash: nextTokenHash } = this.authUtil.generateOpaqueRefreshToken();
+		await this.authRepository.rotateRefreshToken(storedToken.id, user.id, nextTokenHash, this.computeRefreshExpiry());
+
+		const token = await this.authUtil.genAuthToken(UserMapper.toPayload(user));
+
+		return {
+			token,
+			refreshToken: nextRawToken,
+			user,
+		};
+	}
+
+	async logout(currentUser: UserPayload, rawRefreshToken?: string): Promise<LogoutResponse> {
+		await this.authUtil.revokeAccessToken(currentUser);
+
+		if (rawRefreshToken) {
+			const tokenHash = this.authUtil.hashRefreshToken(rawRefreshToken);
+			await this.authRepository.revokeRefreshTokenByHash(tokenHash);
+		}
+
+		return { message: 'Logged out successfully' };
+	}
+
+	async logoutAll(currentUser: UserPayload): Promise<LogoutResponse> {
+		await this.authUtil.revokeAccessToken(currentUser);
+		await this.authRepository.revokeAllUserRefreshTokens(currentUser.id);
+
+		return { message: 'All active sessions have been revoked' };
+	}
+
+	async revokeAllUserSessions(userId: string): Promise<void> {
+		await this.authRepository.revokeAllUserRefreshTokens(userId);
+	}
+
+	// Issues a 60-second single-use OAuth exchange code so JWTs are never exposed in redirect URLs
+	generateOAuthExchangeCode(currentUser: UserPayload): Promise<string> {
+		return this.authUtil.genSpecialToken(
+			{ id: currentUser.id, email: currentUser.email, role: currentUser.role },
+			SpecialTokenPurpose.OAUTH_EXCHANGE,
+			'60s',
+		);
+	}
+
+	async exchangeOAuthCode(code: string): Promise<{ token: string; refreshToken: string; user: User }> {
+		const payload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
+			code,
+			SpecialTokenPurpose.OAUTH_EXCHANGE,
+		);
+		const user = await this.authRepository.findUserByEmail(payload.email);
+
+		return this.login(UserMapper.toPayload(user));
+	}
+
 	async verifyEmail(verifyEmailToken: string): Promise<User> {
-		const payload: SpecialPayload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(verifyEmailToken);
+		const payload: SpecialPayload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
+			verifyEmailToken,
+			SpecialTokenPurpose.VERIFY_EMAIL,
+		);
 
 		const user: User = await this.authRepository.findUserByEmail(payload.email);
 
@@ -102,13 +187,6 @@ export class AuthService {
 		return this.authRepository.setEmailVerified(user.email);
 	}
 
-	/**
-	 * Initiates a password reset process by generating a token and sending an email.
-	 *
-	 * @param {ResetPasswordRequestRequest} requestData - The request containing the user's email.
-	 * @returns {Promise<ResetPasswordRequestResponse>} An object containing the user's email.
-	 * @throws {BadRequestException} If the user's email has not been verified.
-	 */
 	async resetPasswordRequest({ email }: ResetPasswordRequestRequest): Promise<ResetPasswordRequestResponse> {
 		const user: User = await this.authRepository.findUserByEmail(email);
 
@@ -124,19 +202,23 @@ export class AuthService {
 		return { email: user.email };
 	}
 
-	/**
-	 * Resets a user's password using a valid reset token.
-	 *
-	 * @param {ResetPasswordRequest} requestData - The request containing the reset token and the new password.
-	 * @returns {Promise<User>} The updated user object.
-	 */
 	async resetPassword({ resetPasswordToken, newPassword }: ResetPasswordRequest): Promise<User> {
-		const payload: SpecialPayload =
-			await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(resetPasswordToken);
+		const payload: SpecialPayload = await this.authUtil.verifyAndConsumeSpecialToken<SpecialPayload>(
+			resetPasswordToken,
+			SpecialTokenPurpose.RESET_PASSWORD,
+		);
 
 		const user: User = await this.authRepository.findUserByEmail(payload.email);
 		const hashedPassword = await this.hashingService.hash(newPassword);
+		const updatedUser = await this.authRepository.updatePassword(user.id, hashedPassword);
 
-		return this.authRepository.updatePassword(user.id, hashedPassword);
+		await this.authRepository.revokeAllUserRefreshTokens(user.id);
+
+		return updatedUser;
+	}
+
+	private computeRefreshExpiry(): Date {
+		const days = this.configService.get<number>('app.jwt.refreshExpiresDays') ?? 30;
+		return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 	}
 }

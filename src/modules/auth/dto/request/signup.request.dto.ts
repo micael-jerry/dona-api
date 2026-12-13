@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class SignupRequest {
 	@ApiProperty({ example: 'user@example.com' })
@@ -24,13 +24,4 @@ export class SignupRequest {
 	@MinLength(8, { message: 'password must be at least 8 characters long' })
 	@MaxLength(100, { message: 'password must be at most 100 characters long' })
 	password!: string;
-
-	@ApiProperty({
-		required: false,
-		description: 'Optional avatar URL for the user',
-		example: 'https://example.com/avatar.png',
-	})
-	@IsOptional()
-	@IsUrl({}, { message: 'avatar must be a valid URL (e.g. https://example.com/avatar.png)' })
-	avatar?: string;
 }

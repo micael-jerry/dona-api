@@ -2,35 +2,36 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { HttpArgumentsHost } from '@nestjs/common/interfaces';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
-import { Observable } from 'rxjs';
 import { UserRole } from '../../../../prisma/generated/browser';
 import { Roles } from '../decorators/roles.decorator';
 import { UserPayload } from '../payload/user.payload';
 
-/**
- * Guard that checks if the authenticated user has the necessary roles
- * to access a specific route. Relies on the metadata set by the @Roles decorator.
- */
+// Global guard registered after AppAuthGuard to enforce @Roles() declared at method or controller level
 @Injectable()
 export class RolesGuard implements CanActivate {
 	constructor(private readonly reflector: Reflector) {}
 
-	canActivate(context: ExecutionContext): boolean | Promise<boolean> | Observable<boolean> {
+	canActivate(context: ExecutionContext): boolean {
+		const requiredRoles = this.getRequiredRoles(context);
+		if (!requiredRoles || requiredRoles.length === 0) {
+			return true;
+		}
+
 		const httpArgumentsHost: HttpArgumentsHost = context.switchToHttp();
 		const req: Request = httpArgumentsHost.getRequest<Request>();
 
-		if (!req.user || !this.hasPermission(req.user, this.getRequiredRoles(context)))
+		if (!req.user || !this.hasPermission(req.user, requiredRoles)) {
 			throw new ForbiddenException('You do not have the required permissions to access this resource.');
+		}
 
 		return true;
 	}
 
 	private getRequiredRoles(context: ExecutionContext): UserRole[] | undefined {
-		return this.reflector.get<UserRole[]>(Roles, context.getHandler());
+		return this.reflector.getAllAndOverride<UserRole[]>(Roles, [context.getHandler(), context.getClass()]);
 	}
 
-	private hasPermission(payload: UserPayload, requiredRoles: UserRole[] | undefined): boolean {
-		if (!requiredRoles) return true;
+	private hasPermission(payload: UserPayload, requiredRoles: UserRole[]): boolean {
 		return requiredRoles.includes(payload.role);
 	}
 }

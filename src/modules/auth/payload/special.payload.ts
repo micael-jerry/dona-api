@@ -3,6 +3,11 @@ import { UserRole } from '../../../../prisma/generated/client';
 export enum SpecialTokenPurpose {
 	VERIFY_EMAIL = 'verify-email',
 	RESET_PASSWORD = 'reset-password',
+	OAUTH_EXCHANGE = 'oauth-exchange',
+}
+
+export enum AuthTokenPurpose {
+	ACCESS = 'access',
 }
 
 export class SpecialPayload {

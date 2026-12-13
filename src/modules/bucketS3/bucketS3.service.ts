@@ -43,13 +43,19 @@ export class BucketS3Service {
 	}
 
 	/**
-	 * Uploads a new validated image and removes the previous S3 object if it belonged to this managed bucket.
+	 * Uploads a new validated image without deleting the previous object.
+	 * Callers persist the new URL before removing the previous object.
 	 */
 	async replaceImage(file: FileUploadPayload, folder: string, previousUrl?: string | null): Promise<string> {
-		const nextPublicUrl = await this.uploadImage(file, folder);
-		await this.deleteFileIfManaged(previousUrl);
+		void previousUrl;
+		return this.uploadImage(file, folder);
+	}
 
-		return nextPublicUrl;
+	/**
+	 * Removes a managed S3 object after the database has discarded or replaced its URL.
+	 */
+	async removeImage(fileUrl: string | null | undefined): Promise<void> {
+		await this.deleteFileIfManaged(fileUrl);
 	}
 
 	/**

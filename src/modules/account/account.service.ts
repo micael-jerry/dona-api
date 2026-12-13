@@ -78,8 +78,15 @@ export class AccountService {
 	async updateAvatar(userId: string, file: Express.Multer.File): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
 		const avatarUrl = await this.bucketS3Service.replaceImage(file, 'avatars', currentUser.avatar);
-
-		return this.accountRepository.updateProfile(userId, { avatar: avatarUrl });
+		let updatedUser: User;
+		try {
+			updatedUser = await this.accountRepository.updateProfile(userId, { avatar: avatarUrl });
+		} catch (error) {
+			await this.bucketS3Service.removeImage(avatarUrl);
+			throw error;
+		}
+		await this.bucketS3Service.removeImage(currentUser.avatar);
+		return updatedUser;
 	}
 
 	/**
@@ -87,10 +94,10 @@ export class AccountService {
 	 */
 	async deleteAvatar(userId: string): Promise<User> {
 		const currentUser = await this.accountRepository.findById(userId);
-		await this.bucketS3Service.deleteFileIfManaged(currentUser.avatar);
-
 		const defaultAvatar = `https://api.dicebear.com/10.x/avataaars-neutral/png?seed=${encodeURIComponent(currentUser.pseudo)}`;
-		return this.accountRepository.updateProfile(userId, { avatar: defaultAvatar });
+		const updatedUser = await this.accountRepository.updateProfile(userId, { avatar: defaultAvatar });
+		await this.bucketS3Service.removeImage(currentUser.avatar);
+		return updatedUser;
 	}
 
 	/**

@@ -241,11 +241,22 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 			nextImageUrl = await this.bucketS3Service.replaceImage(imageFile, 'events', event.imageUrl);
 		}
 
-		await this.eventRepository.update(id, {
-			...restDto,
-			...(parsedExpiresAt && { expiresAt: parsedExpiresAt }),
-			...(nextImageUrl && { imageUrl: nextImageUrl }),
-		});
+		try {
+			await this.eventRepository.update(id, {
+				...restDto,
+				...(parsedExpiresAt && { expiresAt: parsedExpiresAt }),
+				...(nextImageUrl && { imageUrl: nextImageUrl }),
+			});
+		} catch (error) {
+			if (nextImageUrl) {
+				await this.bucketS3Service.removeImage(nextImageUrl);
+			}
+			throw error;
+		}
+
+		if (nextImageUrl) {
+			await this.bucketS3Service.removeImage(event.imageUrl);
+		}
 
 		return this.findOnePersonalized(id, userId);
 	}
@@ -262,7 +273,14 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 		const event = await this.assertCanModifyEvent(userId, id, userRole);
 		const imageUrl = await this.bucketS3Service.replaceImage(imageFile, 'events', event.imageUrl);
 
-		await this.eventRepository.update(id, { imageUrl });
+		try {
+			await this.eventRepository.update(id, { imageUrl });
+		} catch (error) {
+			await this.bucketS3Service.removeImage(imageUrl);
+			throw error;
+		}
+
+		await this.bucketS3Service.removeImage(event.imageUrl);
 		return this.findOnePersonalized(id, userId);
 	}
 
@@ -271,9 +289,8 @@ export class EventService implements OnModuleInit, OnModuleDestroy {
 	 */
 	async removeImage(userId: string, id: string, userRole?: UserRole): Promise<DonaEventResponseDto> {
 		const event = await this.assertCanModifyEvent(userId, id, userRole);
-		await this.bucketS3Service.deleteFileIfManaged(event.imageUrl);
-
 		await this.eventRepository.update(id, { imageUrl: null });
+		await this.bucketS3Service.removeImage(event.imageUrl);
 		return this.findOnePersonalized(id, userId);
 	}
 

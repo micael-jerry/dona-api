@@ -12,7 +12,9 @@ const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0
 describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)', () => {
 	let service: EventService;
 	let repo: jest.Mocked<EventRepository>;
-	let bucketS3: jest.Mocked<Pick<BucketS3Service, 'uploadImage' | 'replaceImage' | 'deleteFileIfManaged'>>;
+	let bucketS3: jest.Mocked<
+		Pick<BucketS3Service, 'uploadImage' | 'replaceImage' | 'removeImage' | 'deleteFileIfManaged'>
+	>;
 
 	const makeDetailedEvent = (overrides: Partial<EventWithDetails> = {}): EventWithDetails => ({
 		id: 'evt_100',
@@ -77,6 +79,7 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 			replaceImage: jest
 				.fn()
 				.mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png'),
+			removeImage: jest.fn().mockResolvedValue(undefined),
 			deleteFileIfManaged: jest.fn().mockResolvedValue(undefined),
 		};
 
@@ -136,6 +139,55 @@ describe('EventService (S3 images, TTL lifecycle, spatial filter & resolveEvent)
 
 	it('expires an event after three resolutions when it has only one confirmation', () => {
 		expect(calculateResolutionStatus(1, 2)).toBe(EventStatus.EXPIRED);
+	});
+
+	it('persists a replacement image before deleting the previous object', async () => {
+		const fakeFile = {
+			buffer: VALID_PNG,
+			mimetype: 'image/png',
+			originalname: 'replacement.png',
+		} as Express.Multer.File;
+
+		await service.updateImage('user_alice', 'evt_100', fakeFile, undefined);
+
+		expect(repo.update).toHaveBeenCalledWith('evt_100', {
+			imageUrl: 'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png',
+		});
+		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
+		);
+		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
+			bucketS3.removeImage.mock.invocationCallOrder[0],
+		);
+	});
+
+	it('deletes a newly uploaded replacement when image URL persistence fails', async () => {
+		const fakeFile = {
+			buffer: VALID_PNG,
+			mimetype: 'image/png',
+			originalname: 'replacement.png',
+		} as Express.Multer.File;
+		repo.update.mockRejectedValueOnce(new Error('DB write error'));
+
+		await expect(service.updateImage('user_alice', 'evt_100', fakeFile, undefined)).rejects.toThrow(
+			'DB write error',
+		);
+
+		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/replaced.png',
+		);
+	});
+
+	it('persists removal of an image before deleting the previous object', async () => {
+		await service.removeImage('user_alice', 'evt_100');
+
+		expect(repo.update).toHaveBeenCalledWith('evt_100', { imageUrl: null });
+		expect(bucketS3.removeImage).toHaveBeenCalledWith(
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/init.png',
+		);
+		expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
+			bucketS3.removeImage.mock.invocationCallOrder[0],
+		);
 	});
 
 	it('records user resolution vote, transitions status to RESOLVING, and rejects duplicate resolution', async () => {

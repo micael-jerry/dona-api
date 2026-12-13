@@ -78,7 +78,7 @@ describe('BucketS3Service', () => {
 		).rejects.toThrow('S3 unavailable');
 	});
 
-	it('replaces an existing managed S3 image and deletes the previous object, while ignoring external URLs', async () => {
+	it('uploads a replacement without deleting the previous managed object', async () => {
 		const oldManagedUrl = 'https://proj.supabase.co/storage/v1/object/public/dona/events/old-photo.jpg';
 
 		const newUrl = await service.replaceImage(
@@ -92,11 +92,16 @@ describe('BucketS3Service', () => {
 		);
 
 		expect(newUrl).toMatch(/\/object\/public\/dona\/events\/[0-9a-f-]+\.jpg$/);
-		// 1st call: PutObjectCommand, 2nd call: DeleteObjectCommand for oldManagedUrl
-		expect(mockSend).toHaveBeenCalledTimes(2);
+		expect(mockSend).toHaveBeenCalledTimes(1);
+	});
 
-		mockSend.mockClear();
-		await service.deleteFileIfManaged('https://lh3.googleusercontent.com/a/external-google-avatar');
+	it('removeImage ignores external URLs and deletes managed URLs', async () => {
+		await service.removeImage('https://lh3.googleusercontent.com/a/external-google-avatar');
 		expect(mockSend).not.toHaveBeenCalled();
+
+		await service.removeImage(
+			'https://proj.supabase.co/storage/v1/object/public/dona/events/old-photo.jpg',
+		);
+		expect(mockSend).toHaveBeenCalledTimes(1);
 	});
 });
